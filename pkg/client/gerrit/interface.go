@@ -23,7 +23,6 @@ type ClientInterface interface {
 	DeleteProject(name string) error
 	ListProjects(_type string) ([]Project, error)
 	ListProjectBranches(projectName string) ([]Branch, error)
-	ReloadPlugin(plugin string) error
 	ChangeAbandon(changeID string) error
 	ChangeGet(changeID string) (*Change, error)
 	InitNewRestClient(instance *gerritApi.Gerrit, url string, user string, password string) error

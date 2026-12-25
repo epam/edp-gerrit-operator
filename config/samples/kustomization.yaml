@@ -6,5 +6,4 @@ resources:
 - v1_v1_gerritmergerequest.yaml
 - v1_v1_gerritproject.yaml
 - v1_v1_gerritprojectaccess.yaml
-- v1_v1_gerritreplicationconfig.yaml
 #+kubebuilder:scaffold:manifestskustomizesamples

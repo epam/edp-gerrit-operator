@@ -25,17 +25,8 @@ const (
 	// StatusInstall = "installing".
 	StatusInstall = "installing"
 
-	// StatusFailed = "failed".
-	StatusFailed = "failed"
-
 	// StatusCreated = "created".
 	StatusCreated = "created"
-
-	// StatusConfiguring = "configuring".
-	StatusConfiguring = "configuring"
-
-	// StatusConfigured = "configured".
-	StatusConfigured = "configured"
 
 	// StatusReady = "ready".
 	StatusReady = "ready"
@@ -87,14 +78,6 @@ const (
 	EdpCiUSerSshKeySuffix string = "ci-sshkey"
 
 	EdpArgoUserSshKeySuffix string = "argocd-sshkey"
-
-	DefaultGerritReplicationConfigPath = "/var/gerrit/review_site/etc/replication.config"
-
-	DefaultGerritSSHConfigPath = "/var/gerrit/.ssh"
-
-	GerritDefaultVCSKeyPath = "/var/gerrit/review_site/etc"
-
-	GerritDefaultVCSKeyName = "vcs-autouser"
 
 	IdentityServiceCredentialsSecretPostfix = "is-credentials"
 

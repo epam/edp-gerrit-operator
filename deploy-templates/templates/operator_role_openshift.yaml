@@ -24,8 +24,6 @@ rules:
   resources:
     - gerritgroups
     - gerritgroups/status
-    - gerritreplicationconfigs
-    - gerritreplicationconfigs/status
     - gerrits
     - gerrits/finalizers
     - gerrits/status
@@ -50,8 +48,6 @@ rules:
     - gerritprojects
     - gerritprojects/finalizers
     - gerritprojects/status
-    - gerritreplicationconfigs
-    - gerritreplicationconfigs/status
     - gerrits
     - gerrits/finalizers
     - gerrits/status

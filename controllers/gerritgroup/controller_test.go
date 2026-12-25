@@ -116,7 +116,7 @@ func TestReconcileGerrit_Reconcile_tryToReconcileErr(t *testing.T) {
 	loggerSink, ok := log.GetSink().(*commonmock.Logger)
 	assert.True(t, ok)
 
-	assert.Equal(t, "unable to get instance owner: gerrit replication config cr does not have gerrit cr "+
+	assert.Equal(t, "unable to get instance owner: instance does not have gerrit cr "+
 		"owner references", loggerSink.LastError().Error())
 	assert.Equal(t, nil, err)
 	assert.Equal(t, reconcile.Result{RequeueAfter: 10 * time.Second}, rs)

@@ -168,23 +168,6 @@ func (gc *Client) ChangePassword(username, password string) error {
 	return nil
 }
 
-func (gc *Client) ReloadPlugin(plugin string) error {
-	cmd := &ssh.SSHCommand{
-		Path:   fmt.Sprintf("gerrit plugin reload \"%v\"", plugin),
-		Env:    []string{},
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-	}
-
-	_, err := gc.sshClient.RunCommand(cmd)
-	if err != nil {
-		return errors.Wrapf(err, "Reloading %v plugin failed", plugin)
-	}
-
-	return nil
-}
-
 func (gc *Client) CreateUser(username, password, fullName, publicKey string) error {
 	log.Info("creating user", "name", username)
 
