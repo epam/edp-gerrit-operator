@@ -34,6 +34,13 @@ const (
 	rsaID     = "id_rsa"
 	rsaIDFile = "id_rsa.pub"
 	admin     = "-admin"
+
+	secretTypeLabel      = "app.edp.epam.com/secret-type"
+	secretTypeRepository = "repository"
+
+	secretKeyUsername     = "username"
+	secretKeyToken        = "token"
+	secretKeyWebhookToken = "secretString"
 )
 
 // Interface expresses behavior of the Gerrit EDP Component.
@@ -333,12 +340,12 @@ func (s ComponentService) ExposeConfiguration(ctx context.Context, instance *ger
 		instance,
 		ciUserSshSecretName,
 		map[string][]byte{
-			"username": []byte(spec.GerritDefaultCiUserUser),
-			rsaID:      privateKey,
-			rsaIDFile:  publicKey,
+			secretKeyUsername: []byte(spec.GerritDefaultCiUserUser),
+			rsaID:             privateKey,
+			rsaIDFile:         publicKey,
 		},
 		map[string]string{
-			"app.edp.epam.com/secret-type": "repository",
+			secretTypeLabel: secretTypeRepository,
 		},
 	)
 	if err != nil {
@@ -365,6 +372,10 @@ func (s ComponentService) ExposeConfiguration(ctx context.Context, instance *ger
 		if err != nil {
 			return instance, errors.Wrapf(err, "Failed to add user %v to groups %v", userStrValue, userGroups[userStrValue])
 		}
+	}
+
+	if err = s.createGitServerSecret(instance, ciUserCredentials[password]); err != nil {
+		return instance, err
 	}
 
 	err = s.exposeArgoCDConfiguration(ctx, instance)
@@ -637,6 +648,43 @@ func formatSecretName(name, postfix string) string {
 	return fmt.Sprintf("%s-%s", name, postfix)
 }
 
+// createGitServerSecret creates the Secret for access to Gerrit over HTTPS as the CI user.
+func (s ComponentService) createGitServerSecret(instance *gerritApi.Gerrit, ciUserPassword []byte) error {
+	// CreateSecret never updates a Secret: an empty token would stay.
+	if len(ciUserPassword) == 0 {
+		existing, err := s.PlatformService.GetSecretData(instance.Namespace, spec.GitServerSecretName)
+		if err != nil {
+			return fmt.Errorf("failed to get secret %s: %w", spec.GitServerSecretName, err)
+		}
+
+		if existing != nil {
+			return nil
+		}
+
+		return fmt.Errorf("failed to create secret %s: password of user %s is empty",
+			spec.GitServerSecretName, spec.GerritDefaultCiUserUser)
+	}
+
+	err := s.PlatformService.CreateSecret(
+		instance,
+		spec.GitServerSecretName,
+		map[string][]byte{
+			secretKeyUsername: []byte(spec.GerritDefaultCiUserUser),
+			secretKeyToken:    ciUserPassword,
+			// Gerrit webhooks have no signature. The key keeps the Secret format of the other Git providers.
+			secretKeyWebhookToken: []byte(uniuri.New()),
+		},
+		map[string]string{
+			secretTypeLabel: secretTypeRepository,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create secret %s: %w", spec.GitServerSecretName, err)
+	}
+
+	return nil
+}
+
 // exposeArgoCDConfiguration creates argocd user in Gerrit and adds this user to the ReadOnly group.
 // It generates login/password and ssh private/public and stores them in secrets.
 func (s *ComponentService) exposeArgoCDConfiguration(_ context.Context, gerrit *gerritApi.Gerrit) error {
@@ -670,9 +718,9 @@ func (s *ComponentService) exposeArgoCDConfiguration(_ context.Context, gerrit *
 		gerrit,
 		argoUserSshSecretName,
 		map[string][]byte{
-			"username": []byte(spec.GerritArgoUser),
-			rsaID:      privateKey,
-			rsaIDFile:  publicKey,
+			secretKeyUsername: []byte(spec.GerritArgoUser),
+			rsaID:             privateKey,
+			rsaIDFile:         publicKey,
 		},
 		map[string]string{},
 	)

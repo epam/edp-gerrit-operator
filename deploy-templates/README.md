@@ -34,7 +34,7 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | gerrit.image | string | `"epamedp/edp-gerrit"` | Define gerrit docker image name |
 | gerrit.imagePullPolicy | string | `"IfNotPresent"` | If defined, a imagePullPolicy applied for gerrit deployment |
 | gerrit.imagePullSecrets | string | `nil` | Secrets to pull from private Docker registry; |
-| gerrit.ingress.annotations | object | `{}` |  |
+| gerrit.ingress.annotations | object | `{"nginx.ingress.kubernetes.io/proxy-body-size":"0"}` | Annotations of the Ingress or OpenShift Route. proxy-body-size "0": no body limit. The ingress-nginx default (1m) rejects larger Git pushes with 413. To keep a limit, set a size, for example "512m" |
 | gerrit.ingress.pathType | string | `"Prefix"` | pathType is only for k8s >= 1.1= |
 | gerrit.ingress.tls | list | `[]` | See https://kubernetes.io/blog/2020/04/02/improvements-to-the-ingress-api-in-kubernetes-1.18/#specifying-the-class-of-an-ingress ingressClassName: nginx |
 | gerrit.javaOptions | string | `""` | Values to add to JAVA_OPTIONS |
