@@ -73,6 +73,9 @@ const (
 
 	GerritDefaultCiUserSecretPostfix = "ciuser-password"
 
+	// GitServerSecretName follows the platform naming convention ci-<gitProvider>.
+	GitServerSecretName = "ci-gerrit"
+
 	GerritArgoUserSecretPostfix = "argocd-password"
 
 	EdpAnnotationsPrefix = "edp.epam.com"

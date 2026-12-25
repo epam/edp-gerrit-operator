@@ -88,7 +88,9 @@ gerrit:
   affinity: {}
   # Provide external endpoint access. Default Ingress/Route host pattern: gerrit-{{ .Release.Namespace }}.{{ .Values.global.dnsWildCard }}
   ingress:
-    annotations: {}
+    # -- Annotations of the Ingress or OpenShift Route. proxy-body-size "0": no body limit. The ingress-nginx default (1m) rejects larger Git pushes with 413. To keep a limit, set a size, for example "512m"
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: "0"
     # --  pathType is only for k8s >= 1.1=
     pathType: Prefix
     # --  For Kubernetes >= 1.18 you should specify the ingress-controller via the field ingressClassName
