@@ -61,13 +61,4 @@ resources:
   kind: GerritProjectAccess
   path: github.com/epam/edp-gerrit-operator/v2/api/v1
   version: v1
-- api:
-    crdVersion: v1
-    namespaced: true
-  controller: true
-  domain: edp.epam.com
-  group: edp
-  kind: GerritReplicationConfig
-  path: github.com/epam/edp-gerrit-operator/v2/api/v1
-  version: v1
 version: "3"

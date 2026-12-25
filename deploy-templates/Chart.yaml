@@ -54,11 +54,6 @@ annotations:
       name: gerritprojectaccess
       displayName: GerritProjectAccess
       description: Operates Gerrit group accesses
-    - kind: GerritReplicationConfig
-      version: v2.edp.epam.com/v1
-      name: gerritreplicationconfig
-      displayName: GerritReplicationConfig
-      description: Takes part in replication
     - kind: GerritMergeRequest
       version: v2.edp.epam.com/v1
       name: gerritmergerequest

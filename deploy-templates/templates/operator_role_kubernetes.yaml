@@ -12,8 +12,6 @@ rules:
     - gerrits
     - gerrits/finalizers
     - gerrits/status
-    - gerritreplicationconfigs
-    - gerritreplicationconfigs/status
     - gerritgroups
     - gerritgroups/status
   verbs:
@@ -24,8 +22,6 @@ rules:
     - gerrits
     - gerrits/finalizers
     - gerrits/status
-    - gerritreplicationconfigs
-    - gerritreplicationconfigs/status
     - gerritgroups
     - gerritgroups/status
     - gerritgroupmembers

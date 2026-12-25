@@ -16,11 +16,7 @@ const (
 
 	LocalConfigsRelativePath = "configs"
 
-	DefaultTemplatesDirectory = "templates"
-
 	DefaultScriptsDirectory = "scripts"
-
-	LocalTemplatesRelativePath = DefaultConfigFilesAbsolutePath + LocalConfigsRelativePath + "/" + DefaultTemplatesDirectory
 
 	LocalScriptsRelativePath = DefaultConfigFilesAbsolutePath + LocalConfigsRelativePath + "/" + DefaultScriptsDirectory
 

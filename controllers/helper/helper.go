@@ -5,7 +5,6 @@ import (
 	coreerrors "errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -72,15 +71,6 @@ func GetPlatformTypeEnv() string {
 	return platformType
 }
 
-func GetExecutableFilePath() (string, error) {
-	executableFilePath, err := os.Executable()
-	if err != nil {
-		return "", fmt.Errorf("failed to get path for the executable that started process: %w", err)
-	}
-
-	return filepath.Dir(executableFilePath), nil
-}
-
 func FileExists(filename string) bool {
 	info, err := os.Stat(filename)
 	if os.IsNotExist(err) {
@@ -127,7 +117,7 @@ func GetInstanceOwner(ctx context.Context, k8sClient client.Client, config metaV
 	gerritOwner := GetGerritOwner(ows)
 
 	if gerritOwner == nil {
-		return nil, coreerrors.New("gerrit replication config cr does not have gerrit cr owner references")
+		return nil, coreerrors.New("instance does not have gerrit cr owner references")
 	}
 
 	nsn := types.NamespacedName{

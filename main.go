@@ -25,7 +25,6 @@ import (
 	"github.com/epam/edp-gerrit-operator/v2/controllers/gerritgroupmember"
 	"github.com/epam/edp-gerrit-operator/v2/controllers/gerritproject"
 	"github.com/epam/edp-gerrit-operator/v2/controllers/gerritprojectaccess"
-	"github.com/epam/edp-gerrit-operator/v2/controllers/gerritreplicationconfig"
 	"github.com/epam/edp-gerrit-operator/v2/controllers/helper"
 	mergerequest "github.com/epam/edp-gerrit-operator/v2/controllers/merge_request"
 )
@@ -158,10 +157,6 @@ func controllerConstructors() []helper.InitFunc {
 		{
 			Func:           gerritContr.NewReconcileGerrit,
 			ControllerName: "gerrit",
-		},
-		{
-			Func:           gerritreplicationconfig.NewReconcileGerritReplicationConfig,
-			ControllerName: "gerrit-replication-config",
 		},
 		{
 			Func:           gerritgroup.NewReconcile,
