@@ -88,5 +88,5 @@ type GerritList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&GerritList{}, &Gerrit{})
+	SchemeBuilder.Register(addKnownTypes(&Gerrit{}, &GerritList{}))
 }
