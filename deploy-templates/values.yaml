@@ -67,7 +67,7 @@ gerrit:
   name: "gerrit"
   # -- Define gerrit docker image name
   image: "epamedp/edp-gerrit"
-  # -- Define gerrit docker image tag
+  # -- Define gerrit docker image tag. Lowest supported version: 3.14
   version: "3.14.2"
   # -- If defined, a imagePullPolicy applied for gerrit deployment
   imagePullPolicy: "IfNotPresent"

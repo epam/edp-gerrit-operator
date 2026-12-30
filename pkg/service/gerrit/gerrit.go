@@ -194,30 +194,11 @@ func (s ComponentService) Configure(instance *gerritApi.Gerrit) (*gerritApi.Gerr
 	}
 
 	if status == http.StatusUnauthorized {
-		// apparently we are trying to retry with default password
-		err = s.gerritClient.InitNewRestClient(instance, gerritApiUrl, spec.GerritDefaultAdminUser, spec.GerritDefaultAdminPassword)
+		err = s.bootstrapAdminPassword(instance, gerritApiUrl, gerritAdminPassword, gerritScriptsPath,
+			podList.Items[0].Name, string(gerritAdminPublicKey))
 		if err != nil {
-			return instance, false, errors.Wrapf(err, "Failed to initialize Gerrit REST client for %v/%v", instance.Namespace, instance.Name)
-		}
-
-		status, err = s.gerritClient.CheckCredentials()
-		if (status != http.StatusUnauthorized && status >= http.StatusBadRequest && status <= http.StatusHTTPVersionNotSupported) || err != nil {
-			return instance, false, errors.Wrap(err, "failed to check credentials in Gerrit")
-		}
-
-		if status == http.StatusUnauthorized {
-			var adminInstance *gerritApi.Gerrit
-
-			adminInstance, err = s.gerritClient.InitAdminUser(instance, s.PlatformService, gerritScriptsPath, podList.Items[0].Name,
-				string(gerritAdminPublicKey))
-			if err != nil {
-				return adminInstance, false, errors.Wrap(err, "failed to initialize Gerrit Admin User")
-			}
-		}
-
-		err = s.setGerritAdminUserPassword(instance, gerritUrl, gerritAdminPassword, gerritApiUrl, sshPortService)
-		if err != nil {
-			return instance, false, err
+			return instance, false, fmt.Errorf("failed to set Gerrit admin password for %s/%s: %w",
+				instance.Namespace, instance.Name, err)
 		}
 	}
 
@@ -572,32 +553,34 @@ func (s ComponentService) createSSHKeyPairs(instance *gerritApi.Gerrit, secretNa
 	return
 }
 
-func (s ComponentService) setGerritAdminUserPassword(
+// bootstrapAdminPassword replaces the initial admin password with adminPassword.
+// It creates the admin account first if Gerrit refuses the initial password.
+func (s ComponentService) bootstrapAdminPassword(
 	instance *gerritApi.Gerrit,
-	gerritUrl, gerritAdminPassword, gerritApiUrl string,
-	sshPortService int32,
+	gerritApiUrl, adminPassword, gerritScriptsPath, podName, adminPublicKey string,
 ) error {
-	gerritAdminSshKeys, err := s.PlatformService.GetSecret(instance.Namespace, instance.Name+admin)
-	if err != nil {
-		return errors.Wrapf(err, "Failed to get Gerrit admin secret for %s/%s", instance.Namespace, instance.Name)
+	replacePassword := func() error {
+		return s.gerritClient.ReplacePassword(gerritApiUrl, spec.GerritDefaultAdminUser,
+			spec.GerritDefaultAdminPassword, adminPassword)
 	}
 
-	err = s.gerritClient.InitNewSshClient(spec.GerritDefaultAdminUser, gerritAdminSshKeys[rsaID], gerritUrl, sshPortService)
-	if err != nil {
-		return errors.Wrapf(err, "Failed to initialize Gerrit SSH client for %s/%s", instance.Namespace, instance.Name)
+	err := replacePassword()
+	if !gerritClient.IsErrUnauthorized(err) {
+		return err
 	}
 
-	err = s.gerritClient.ChangePassword("admin", gerritAdminPassword)
+	err = s.gerritClient.InitAdminUser(instance, s.PlatformService, gerritScriptsPath, podName, adminPublicKey)
 	if err != nil {
-		return errors.Wrapf(err, "Failed to set Gerrit admin password for %s/%s", instance.Namespace, instance.Name)
+		return fmt.Errorf("failed to initialize Gerrit Admin User: %w", err)
 	}
 
-	err = s.gerritClient.InitNewRestClient(instance, gerritApiUrl, spec.GerritDefaultAdminUser, gerritAdminPassword)
-	if err != nil {
-		return errors.Wrapf(err, "Failed to initialize Gerrit REST client for %s/%s", instance.Namespace, instance.Name)
+	err = replacePassword()
+	if gerritClient.IsErrUnauthorized(err) {
+		return fmt.Errorf("password in Secret %s does not match Gerrit: %w",
+			formatSecretName(instance.Name, "admin-password"), err)
 	}
 
-	return nil
+	return err
 }
 
 func (s ComponentService) GetServicePort(instance *gerritApi.Gerrit) (int32, error) {

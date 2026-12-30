@@ -97,20 +97,6 @@ func (_m *ClientInterface) ChangeGet(changeID string) (*gerrit.Change, error) {
 	return r0, r1
 }
 
-// ChangePassword provides a mock function with given fields: username, password
-func (_m *ClientInterface) ChangePassword(username string, password string) error {
-	ret := _m.Called(username, password)
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(string, string) error); ok {
-		r0 = rf(username, password)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
-}
-
 // CheckCredentials provides a mock function with given fields:
 func (_m *ClientInterface) CheckCredentials() (int, error) {
 	ret := _m.Called()
@@ -272,26 +258,17 @@ func (_m *ClientInterface) GetProject(name string) (*gerrit.Project, error) {
 }
 
 // InitAdminUser provides a mock function with given fields: instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey
-func (_m *ClientInterface) InitAdminUser(instance *v1.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string, gerritAdminPublicKey string) (*v1.Gerrit, error) {
+func (_m *ClientInterface) InitAdminUser(instance *v1.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string, gerritAdminPublicKey string) error {
 	ret := _m.Called(instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey)
 
-	var r0 *v1.Gerrit
-	if rf, ok := ret.Get(0).(func(*v1.Gerrit, platform.PlatformService, string, string, string) *v1.Gerrit); ok {
+	var r0 error
+	if rf, ok := ret.Get(0).(func(*v1.Gerrit, platform.PlatformService, string, string, string) error); ok {
 		r0 = rf(instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey)
 	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*v1.Gerrit)
-		}
+		r0 = ret.Error(0)
 	}
 
-	var r1 error
-	if rf, ok := ret.Get(1).(func(*v1.Gerrit, platform.PlatformService, string, string, string) error); ok {
-		r1 = rf(instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
+	return r0
 }
 
 // InitAllProjects provides a mock function with given fields: instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey
@@ -380,6 +357,20 @@ func (_m *ClientInterface) ListProjects(_type string) ([]gerrit.Project, error) 
 	}
 
 	return r0, r1
+}
+
+// ReplacePassword provides a mock function with given fields: url, username, currentPassword, newPassword
+func (_m *ClientInterface) ReplacePassword(url string, username string, currentPassword string, newPassword string) error {
+	ret := _m.Called(url, username, currentPassword, newPassword)
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(string, string, string, string) error); ok {
+		r0 = rf(url, username, currentPassword, newPassword)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
 }
 
 // Resty provides a mock function with given fields:

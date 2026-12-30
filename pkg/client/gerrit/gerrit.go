@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"gopkg.in/resty.v1"
@@ -26,9 +27,26 @@ const (
 	path            = "/bin/sh"
 	minBodyLength   = 5
 	containerFlag   = "-c"
+
+	// passwordTokenID is the ID that the Gerrit SSH command set-account gives to a password.
+	passwordTokenID = "default"
+
+	replacePasswordTimeout = 30 * time.Second
 )
 
 var log = ctrl.Log.WithName("client_gerrit")
+
+// UnauthorizedError is a login that Gerrit refused.
+type UnauthorizedError string
+
+func (e UnauthorizedError) Error() string {
+	return string(e)
+}
+
+func IsErrUnauthorized(err error) bool {
+	var unauthorizedError UnauthorizedError
+	return errors.As(err, &unauthorizedError)
+}
 
 type Client struct {
 	instance  *gerritApi.Gerrit // TODO: remove this
@@ -124,45 +142,74 @@ func (gc *Client) GetUser(username string) (*int, error) {
 	return &status, nil
 }
 
-func (*Client) InitAdminUser(instance *gerritApi.Gerrit, k8sService platform.PlatformService, gerritScriptsPath, podName, gerritAdminPublicKey string) (*gerritApi.Gerrit, error) {
+func (*Client) InitAdminUser(instance *gerritApi.Gerrit, k8sService platform.PlatformService, gerritScriptsPath, podName, gerritAdminPublicKey string) error {
 	addInitialAdminUserScript, err := os.ReadFile(filepath.FromSlash(fmt.Sprintf("%v/add-initial-admin-user.sh", gerritScriptsPath)))
 	if err != nil {
-		return instance, errors.Wrapf(err, "Failed to read add-initial-admin-user.sh script")
+		return errors.Wrapf(err, "Failed to read add-initial-admin-user.sh script")
 	}
 
 	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
 		[]string{path, containerFlag, "mkdir -p /tmp/scripts && touch /tmp/scripts/add-initial-admin-user.sh && chmod +x /tmp/scripts/add-initial-admin-user.sh"})
 	if err != nil {
-		return instance, errors.Wrapf(err, "Failed to create add-initial-admin-user.sh script inside gerrit pod")
+		return errors.Wrapf(err, "Failed to create add-initial-admin-user.sh script inside gerrit pod")
 	}
 
 	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
 		[]string{path, containerFlag, fmt.Sprintf("echo \"%v\" > /tmp/scripts/add-initial-admin-user.sh", string(addInitialAdminUserScript))})
 	if err != nil {
-		return instance, errors.Wrapf(err, "Failed to add content to add-initial-admin-user.sh script inside gerrit pod")
+		return errors.Wrapf(err, "Failed to add content to add-initial-admin-user.sh script inside gerrit pod")
 	}
 
 	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
 		[]string{path, containerFlag, fmt.Sprintf("sh /tmp/scripts/add-initial-admin-user.sh \"%v\"", gerritAdminPublicKey)})
 	if err != nil {
-		return instance, errors.Wrapf(err, "Failed to execute add-initial-admin-user.sh script inside gerrit pod")
+		return errors.Wrapf(err, "Failed to execute add-initial-admin-user.sh script inside gerrit pod")
 	}
 
-	return instance, nil
+	return nil
 }
 
-func (gc *Client) ChangePassword(username, password string) error {
-	cmd := &ssh.SSHCommand{
-		Path:   fmt.Sprintf("gerrit set-account --http-password \"%v\" \"%v\"", password, username),
-		Env:    []string{},
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
+// ReplacePassword logs in with currentPassword and stores newPassword as the authentication token of the user.
+// Gerrit refuses currentPassword after that. A refused login gives an UnauthorizedError.
+func (*Client) ReplacePassword(url, username, currentPassword, newPassword string) error {
+	// Gerrit makes a random token from an empty value.
+	if newPassword == "" {
+		return errors.Errorf("the new password of user %s is empty", username)
 	}
 
-	out, err := gc.sshClient.RunCommand(cmd)
+	cl := NewClient(nil, resty.New().
+		SetHostURL(url).
+		SetBasicAuth(username, currentPassword).
+		SetTimeout(replacePasswordTimeout).
+		SetDisableWarn(true), nil)
+
+	status, err := cl.CheckCredentials()
 	if err != nil {
-		return errors.Wrapf(err, "Changing %v password failed. %v", username, bytes.NewBuffer(out).String())
+		return err
+	}
+
+	if status == http.StatusUnauthorized {
+		return UnauthorizedError(fmt.Sprintf("Gerrit refused the login of user %s: status %d", username, status))
+	}
+
+	if status != http.StatusOK {
+		return errors.Errorf("failed to log in to Gerrit as user %s: status %d", username, status)
+	}
+
+	resp, err := cl.resty.R().
+		SetHeader(contentType, applicationJson).
+		SetBody(map[string]string{
+			"id":    passwordTokenID,
+			"token": newPassword,
+		}).
+		Put("accounts/self/tokens/" + passwordTokenID)
+	if err != nil {
+		return errors.Wrapf(err, "failed to set the token of user %s", username)
+	}
+
+	// The answer can hold the token: only the status goes into the error.
+	if resp.StatusCode() != http.StatusCreated {
+		return errors.Errorf("failed to set the token of user %s: status %d", username, resp.StatusCode())
 	}
 
 	return nil

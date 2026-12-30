@@ -245,52 +245,6 @@ func TestClient_GetUserErr(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestClient_ChangePassword(t *testing.T) {
-	sshCl := mock.SSHClientInterface{}
-	cl := Client{
-		sshClient: &sshCl,
-	}
-
-	password := "1234"
-	username := "name"
-	cmd := &ssh.SSHCommand{
-		Path:   fmt.Sprintf("gerrit set-account --http-password \"%v\" \"%v\"", password, username),
-		Env:    []string{},
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-	}
-
-	sshCl.On("RunCommand", cmd).Return(nil, nil)
-
-	err := cl.ChangePassword(username, password)
-	assert.NoError(t, err)
-}
-
-func TestClient_ChangePassword_Err(t *testing.T) {
-	sshCl := mock.SSHClientInterface{}
-	cl := Client{
-		sshClient: &sshCl,
-	}
-
-	password := "1234"
-	username := "name"
-	cmd := &ssh.SSHCommand{
-		Path:   fmt.Sprintf("gerrit set-account --http-password \"%v\" \"%v\"", password, username),
-		Env:    []string{},
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-	}
-
-	errTest := errors.New("test")
-	sshCl.On("RunCommand", cmd).Return(nil, errTest)
-
-	err := cl.ChangePassword(username, password)
-
-	assert.Error(t, err)
-}
-
 func TestClient_CreateUser(t *testing.T) {
 	restyClient := CreateMockResty()
 	sshCl := mock.SSHClientInterface{}
