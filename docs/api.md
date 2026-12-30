@@ -945,7 +945,9 @@ GerritSpec defines the desired state of Gerrit.
         <td><b><a href="#gerritspeckeycloakspec">keycloakSpec</a></b></td>
         <td>object</td>
         <td>
-          <br/>
+          KeycloakSpec is deprecated: the operator no longer performs Keycloak integration.
+SSO is configured via the Helm chart (KeycloakClient CR and OAUTH_* env values).
+The field is kept for backward compatibility of existing Gerrit resources.<br/>
         </td>
         <td>true</td>
       </tr><tr>
@@ -994,7 +996,9 @@ GerritSpec defines the desired state of Gerrit.
 
 
 
-
+KeycloakSpec is deprecated: the operator no longer performs Keycloak integration.
+SSO is configured via the Helm chart (KeycloakClient CR and OAUTH_* env values).
+The field is kept for backward compatibility of existing Gerrit resources.
 
 <table>
     <thead>
