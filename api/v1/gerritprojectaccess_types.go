@@ -85,5 +85,5 @@ type GerritProjectAccessList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&GerritProjectAccess{}, &GerritProjectAccessList{})
+	SchemeBuilder.Register(addKnownTypes(&GerritProjectAccess{}, &GerritProjectAccessList{}))
 }

@@ -63,5 +63,5 @@ type GerritGroupMemberList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&GerritGroupMember{}, &GerritGroupMemberList{})
+	SchemeBuilder.Register(addKnownTypes(&GerritGroupMember{}, &GerritGroupMemberList{}))
 }

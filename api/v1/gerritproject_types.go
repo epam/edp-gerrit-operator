@@ -68,5 +68,5 @@ type GerritProjectList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&GerritProject{}, &GerritProjectList{})
+	SchemeBuilder.Register(addKnownTypes(&GerritProject{}, &GerritProjectList{}))
 }

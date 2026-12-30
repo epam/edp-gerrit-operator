@@ -122,5 +122,5 @@ func (in *GerritMergeRequest) CommitMessage() string {
 }
 
 func init() {
-	SchemeBuilder.Register(&GerritMergeRequest{}, &GerritMergeRequestList{})
+	SchemeBuilder.Register(addKnownTypes(&GerritMergeRequest{}, &GerritMergeRequestList{}))
 }
