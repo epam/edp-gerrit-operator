@@ -9,135 +9,10 @@ rules:
   - v2.edp.epam.com
   resources:
   - gerritgroupmembers
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritgroupmembers/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritgroupmembers/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
   - gerritgroups
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritgroups/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritgroups/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
   - gerritmergerequests
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritmergerequests/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritmergerequests/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
   - gerritprojectaccesses
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritprojectaccesses/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritprojectaccesses/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
   - gerritprojects
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritprojects/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
-  - gerritprojects/status
-  verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - v2.edp.epam.com
-  resources:
   - gerrits
   verbs:
   - create
@@ -150,12 +25,22 @@ rules:
 - apiGroups:
   - v2.edp.epam.com
   resources:
+  - gerritgroupmembers/finalizers
+  - gerritgroups/finalizers
+  - gerritmergerequests/finalizers
+  - gerritprojectaccesses/finalizers
+  - gerritprojects/finalizers
   - gerrits/finalizers
   verbs:
   - update
 - apiGroups:
   - v2.edp.epam.com
   resources:
+  - gerritgroupmembers/status
+  - gerritgroups/status
+  - gerritmergerequests/status
+  - gerritprojectaccesses/status
+  - gerritprojects/status
   - gerrits/status
   verbs:
   - get

@@ -1,10 +1,6 @@
-{{ if eq .Values.global.platform "kubernetes" }}
-{{- $ingressApiIsStable := eq (include "gerrit.ingress.isStable" .) "true" -}}
-{{- $ingressSupportsIngressClassName := eq (include "gerrit.ingress.supportsIngressClassName" .) "true" -}}
-{{- $ingressSupportsPathType := eq (include "gerrit.ingress.supportsPathType" .) "true" -}}
-{{- $ingressPathType := .Values.gerrit.ingress.pathType -}}
+{{ if eq .Values.global.platform "kubernetes" -}}
 kind: Ingress
-apiVersion: {{ include "gerrit.ingress.apiVersion" . }}
+apiVersion: networking.k8s.io/v1
 metadata:
   name: {{ .Values.gerrit.name }}
   labels:
@@ -15,8 +11,8 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  {{- if and $ingressSupportsIngressClassName .Values.gerrit.ingress.ingressClassName }}
-  ingressClassName: {{ .Values.gerrit.ingress.ingressClassName }}
+  {{- with .Values.gerrit.ingress.ingressClassName }}
+  ingressClassName: {{ . }}
   {{- end }}
 {{- if .Values.gerrit.ingress.tls }}
   tls:
@@ -27,17 +23,10 @@ spec:
       http:
         paths:
           - path: {{if .Values.gerrit.basePath}}/{{.Values.gerrit.basePath}}(/|$)(.*){{else}}/{{end}}
-            {{- if $ingressSupportsPathType }}
-            pathType: {{ $ingressPathType }}
-            {{- end }}
+            pathType: {{ .Values.gerrit.ingress.pathType }}
             backend:
-              {{- if $ingressApiIsStable }}
               service:
                 name: {{ .Values.gerrit.name }}
-                port: 
+                port:
                   number: 8080
-              {{- else }}
-              serviceName: {{ .Values.gerrit.name }}
-              servicePort: 8080
-              {{- end }}
 {{ end }}
