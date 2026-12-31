@@ -158,28 +158,6 @@ func TestComponentService_ExposeConfiguration_PatchError(t *testing.T) {
 	assert.ErrorContains(t, err, "couldn't update annotations")
 }
 
-func TestComponentService_ExposeConfiguration_KeycloakAnnotation(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	env := newExposeEnv(t, ciUserSecret(storedCiUserPassword))
-	env.gerritClient.On("AddUserToGroups", mock.Anything, mock.Anything).Return(nil)
-	env.instance.Spec.KeycloakSpec.Enabled = true
-
-	require.NoError(t, env.expose())
-
-	_, err := env.secret("name-is-credentials")
-	require.NoError(t, err)
-
-	stored := &gerritApi.Gerrit{}
-	require.NoError(t, env.service.client.Get(ctx, client.ObjectKeyFromObject(env.instance), stored))
-	assert.Equal(t, map[string]string{
-		"edp.epam.com/ci-credentials":     "name-ciuser-password",
-		"edp.epam.com/argocd-credentials": "name-argocd-password",
-		"edp.epam.com/is-credentials":     "name-is-credentials",
-	}, stored.Annotations)
-}
-
 func TestComponentService_exposeArgoCDConfiguration_ReadSecretError(t *testing.T) {
 	t.Parallel()
 

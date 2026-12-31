@@ -67,6 +67,4 @@ const (
 	EdpCiUserSuffix string = "ci-credentials"
 
 	EdpArgoUserSuffix string = "argocd-credentials"
-
-	IdentityServiceCredentialsSecretPostfix = "is-credentials"
 )

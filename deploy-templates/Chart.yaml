@@ -64,9 +64,7 @@ annotations:
       kind: Gerrit
       metadata:
         name: gerrit
-      spec:
-        keycloakSpec:
-          enabled: true
+      spec: {}
     - apiVersion: v2.edp.epam.com/v1
       kind: GerritGroup
       metadata:

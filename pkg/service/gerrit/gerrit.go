@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/dchest/uniuri"
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -272,35 +271,6 @@ func (s ComponentService) ExposeConfiguration(ctx context.Context, instance *ger
 	err = s.exposeArgoCDConfiguration(ctx, instance)
 	if err != nil {
 		return nil, err
-	}
-
-	if instance.Spec.KeycloakSpec.Enabled {
-		var secret uuid.UUID
-
-		secret, err = uuid.NewUUID()
-		if err != nil {
-			return instance, errors.Wrap(err, "Failed to generate secret for Gerrit in Keycloak")
-		}
-
-		identityServiceClientCredentials := map[string][]byte{
-			"client_id":    []byte(instance.Name),
-			"clientSecret": []byte(secret.String()),
-		}
-
-		identityServiceSecretName := formatSecretName(instance.Name, spec.IdentityServiceCredentialsSecretPostfix)
-
-		err = s.PlatformService.CreateSecret(
-			instance,
-			identityServiceSecretName,
-			identityServiceClientCredentials,
-			map[string]string{},
-		)
-		if err != nil {
-			return instance, errors.Wrapf(err, "Failed to create secret %v", identityServiceSecretName)
-		}
-
-		annotationKey := helpers.GenerateAnnotationKey(spec.IdentityServiceCredentialsSecretPostfix)
-		s.setAnnotation(instance, annotationKey, formatSecretName(instance.Name, spec.IdentityServiceCredentialsSecretPostfix))
 	}
 
 	// The instance comes from the cache and can be older than the stored one: an update gives a conflict.

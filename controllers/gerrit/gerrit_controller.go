@@ -43,9 +43,6 @@ const (
 	// StatusExposeFinish = config exposed.
 	StatusExposeFinish = "config exposed"
 
-	// StatusIntegrationStart = integration started.
-	StatusIntegrationStart = "integration started"
-
 	// StatusReady = ready.
 	StatusReady = "ready"
 
@@ -224,9 +221,7 @@ func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Reque
 		}
 	}
 
-	// StatusIntegrationStart is still handled for instances that were mid-flight before
-	// the Keycloak integration step was removed (SSO is configured via the Helm chart).
-	if exposedInstance.Status.Status == StatusExposeFinish || exposedInstance.Status.Status == StatusIntegrationStart {
+	if exposedInstance.Status.Status == StatusExposeFinish {
 		msg := fmt.Sprintf("Configuration of %s/%s object has been finished", exposedInstance.Namespace, exposedInstance.Name)
 		log.Info(msg)
 

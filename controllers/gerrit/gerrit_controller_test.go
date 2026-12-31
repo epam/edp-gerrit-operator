@@ -508,51 +508,12 @@ func TestReconcileGerrit_Reconcile_UpdateStatusExposeFinishErr(t *testing.T) {
 	assert.Equal(t, reconcile.Result{RequeueAfter: 10 * time.Second}, rs)
 }
 
-func TestReconcileGerrit_Reconcile_UpdateStatusIntegrationStartErr(t *testing.T) {
-	sw := &mocks.StatusWriter{}
-	mc := mocks.Client{}
-	ctx := context.Background()
-
-	instance := createGerritByStatus(StatusIntegrationStart)
-	cl := createClient(instance)
-
-	errTest := errors.New("test")
-
-	mc.On("Get", nsn, &gerritApi.Gerrit{}).Return(cl)
-	sw.On("Update").Return(errTest)
-	mc.On("Status").Return(sw)
-	mc.On("Update").Return(errTest)
-
-	serviceMock := gmock.Interface{}
-	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
-	serviceMock.On("Configure", instance).Return(nil)
-	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
-
-	log := commonmock.NewLogr()
-	rg := ReconcileGerrit{
-		client:  &mc,
-		service: &serviceMock,
-	}
-	req := reconcile.Request{
-		NamespacedName: nsn,
-	}
-	rs, err := rg.Reconcile(ctrl.LoggerInto(ctx, log), req)
-
-	assert.NoError(t, err)
-
-	loggerSink, ok := log.GetSink().(*commonmock.Logger)
-	assert.True(t, ok)
-
-	assert.ErrorIs(t, loggerSink.LastError(), errTest)
-	assert.Equal(t, reconcile.Result{RequeueAfter: 10 * time.Second}, rs)
-}
-
 func TestReconcileGerrit_Reconcile_UpdateAvailableStatusErr(t *testing.T) {
 	sw := &mocks.StatusWriter{}
 	mc := mocks.Client{}
 	ctx := context.Background()
 
-	instance := createGerritByStatus(StatusIntegrationStart)
+	instance := createGerritByStatus(StatusExposeFinish)
 	cl := createClient(instance)
 
 	errTest := errors.New("test")
@@ -596,7 +557,7 @@ func TestReconcileGerrit_Reconcile_Valid(t *testing.T) {
 	mc := mocks.Client{}
 	ctx := context.Background()
 
-	instance := createGerritByStatus(StatusIntegrationStart)
+	instance := createGerritByStatus(StatusExposeFinish)
 	cl := createClient(instance)
 
 	mc.On("Get", nsn, &gerritApi.Gerrit{}).Return(cl)
