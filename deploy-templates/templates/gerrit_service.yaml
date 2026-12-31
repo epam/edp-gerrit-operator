@@ -12,13 +12,8 @@ spec:
       port: {{.Values.gerrit.port}}
       protocol: TCP
       targetPort: {{.Values.gerrit.port}}
-    - name: ssh
-      nodePort: {{ .Values.global.gerritSSHPort }}
-      port: {{ .Values.global.gerritSSHPort }}
-      protocol: TCP
-      targetPort: {{ .Values.global.gerritSSHPort }}
   selector:
     app: {{.Values.gerrit.name}}
   sessionAffinity: None
-  type: NodePort
+  type: ClusterIP
 {{- end -}}

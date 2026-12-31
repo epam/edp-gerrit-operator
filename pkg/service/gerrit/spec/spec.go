@@ -4,15 +4,6 @@ const (
 	// Port = 8080.
 	Port = 8080
 
-	// SSHPort = 29418.
-	SSHPort = 29418
-
-	// SSHPortName = "ssh".
-	SSHPortName = "ssh"
-
-	// SSHListnerEnvName.
-	SSHListnerEnvName = "LISTEN_ADDR"
-
 	// LivenessProbeDelay = 180.
 	LivenessProbeDelay = 180
 
@@ -62,6 +53,8 @@ const (
 
 	GerritArgoUser = "argocd"
 
+	GerritAdminSecretPostfix = "admin-password"
+
 	GerritDefaultCiUserSecretPostfix = "ciuser-password"
 
 	// GitServerSecretName follows the platform naming convention ci-<gitProvider>.
@@ -75,11 +68,5 @@ const (
 
 	EdpArgoUserSuffix string = "argocd-credentials"
 
-	EdpCiUSerSshKeySuffix string = "ci-sshkey"
-
-	EdpArgoUserSshKeySuffix string = "argocd-sshkey"
-
 	IdentityServiceCredentialsSecretPostfix = "is-credentials"
-
-	SshKeyPostfix = "-sshkey"
 )

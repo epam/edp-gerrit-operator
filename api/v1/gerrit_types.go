@@ -16,12 +16,6 @@ type GerritSpec struct {
 	// RestAPIUrl gerrit http full api url.
 	RestAPIUrl string `json:"restAPIUrl,omitempty"`
 
-	// SSHUrl gerrit ssh url.
-	SSHUrl string `json:"sshUrl,omitempty"`
-
-	// +optional
-	SshPort int32 `json:"sshPort,omitempty"`
-
 	// BasePath gerrit http route base path.
 	BasePath string `json:"basePath,omitempty"`
 

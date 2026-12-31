@@ -3,19 +3,15 @@ package k8s
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
-	"regexp"
-	"strconv"
 
 	"github.com/pkg/errors"
 	coreV1Api "k8s.io/api/core/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	k8sScheme "k8s.io/client-go/kubernetes/scheme"
 	appsV1Client "k8s.io/client-go/kubernetes/typed/apps/v1"
 	coreV1Client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -28,14 +24,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit/spec"
 	platformHelper "github.com/epam/edp-gerrit-operator/v2/pkg/service/platform/helper"
 )
 
 const (
 	nameKey = "name"
-	Base    = 10
-	BitSize = 32
 )
 
 var log = ctrl.Log.WithName("platform")
@@ -83,40 +76,6 @@ func (s *K8SService) IsDeploymentReady(gerrit *gerritApi.Gerrit) (bool, error) {
 	return false, nil
 }
 
-func (s *K8SService) PatchDeploymentEnv(gerrit *gerritApi.Gerrit, env []coreV1Api.EnvVar) error {
-	ctx := context.Background()
-
-	d, err := s.appsV1Client.Deployments(gerrit.Namespace).Get(ctx, gerrit.Name, metaV1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to Get Deployment %q: %w", gerrit.Name, err)
-	}
-
-	if len(env) == 0 {
-		return nil
-	}
-
-	container, err := platformHelper.SelectContainer(d.Spec.Template.Spec.Containers, gerrit.Name)
-	if err != nil {
-		return fmt.Errorf("not containers found for gerrit resource %q: %w", gerrit.Name, err)
-	}
-
-	container.Env = platformHelper.UpdateEnv(container.Env, env)
-
-	d.Spec.Template.Spec.Containers = append(d.Spec.Template.Spec.Containers, container)
-
-	jsonDc, err := json.Marshal(d)
-	if err != nil {
-		return fmt.Errorf("failed encode to json gerrit deployment k8s object %q: %w", gerrit.Name, err)
-	}
-
-	_, err = s.appsV1Client.Deployments(d.Namespace).Patch(ctx, d.Name, types.StrategicMergePatchType, jsonDc, metaV1.PatchOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to Patch Deployment %q: %w", d.Name, err)
-	}
-
-	return nil
-}
-
 // Init process with K8SService instance initialization actions.
 func (s *K8SService) Init(config *rest.Config, scheme *runtime.Scheme) error {
 	s.Scheme = scheme
@@ -154,41 +113,9 @@ func (s *K8SService) Init(config *rest.Config, scheme *runtime.Scheme) error {
 	return nil
 }
 
-func (s *K8SService) GetDeploymentSSHPort(instance *gerritApi.Gerrit) (int32, error) {
-	ctx := context.Background()
-
-	d, err := s.appsV1Client.Deployments(instance.Namespace).Get(ctx, instance.Name, metaV1.GetOptions{})
-	if err != nil {
-		return 0, fmt.Errorf("failed to GET Deployment %q: %w", instance.Name, err)
-	}
-
-	for _, env := range d.Spec.Template.Spec.Containers[0].Env {
-		if env.Name == spec.SSHListnerEnvName {
-			re := regexp.MustCompile(`\d+`)
-			if re.MatchString(env.Value) {
-				ports := re.FindStringSubmatch(env.Value)
-				if len(ports) != 1 {
-					return 0, nil
-				}
-
-				port := ports[0]
-
-				portNumber, err := strconv.ParseInt(port, Base, BitSize)
-				if err != nil {
-					return 0, fmt.Errorf("failed to parse port value %q: %w", port, err)
-				}
-
-				return int32(portNumber), nil
-			}
-		}
-	}
-
-	return 0, nil
-}
-
 // GetSecret return data field of Secret.
 func (s *K8SService) GetSecretData(namespace, name string) (map[string][]byte, error) {
-	log.Info("getting secret data", nameKey, name)
+	log.V(1).Info("getting secret data", nameKey, name)
 
 	ctx := context.Background()
 
@@ -304,59 +231,6 @@ func (s *K8SService) CreateSecret(gerrit *gerritApi.Gerrit, secretName string, d
 	return nil
 }
 
-// GetSecret returns data section of an existing Secret resource of a Gerrit EDP Component.
-func (s *K8SService) GetSecret(namespace, name string) (map[string][]byte, error) {
-	ctx := context.Background()
-
-	secret, err := s.CoreClient.Secrets(namespace).Get(ctx, name, metaV1.GetOptions{})
-	if err == nil {
-		return secret.Data, nil
-	}
-
-	if k8sErrors.IsNotFound(err) {
-		log.Info(fmt.Sprintf("Secret %v in namespace %v not found", name, namespace))
-
-		return nil, nil
-	}
-
-	// got unexpected error
-	return nil, fmt.Errorf("failed to GET %q secret: %w", name, err)
-}
-
-// GetService returns existing Service resource of a Gerrit EDP Component.
-func (s *K8SService) GetService(namespace, name string) (*coreV1Api.Service, error) {
-	ctx := context.Background()
-
-	service, err := s.CoreClient.Services(namespace).Get(ctx, name, metaV1.GetOptions{})
-	if err == nil {
-		return service, nil
-	}
-
-	if k8sErrors.IsNotFound(err) {
-		log.Info("Service %v in namespace %v not found", name, namespace)
-
-		return nil, nil
-	}
-
-	// got unexpected error
-	return nil, fmt.Errorf("failed to GET %q service: %w", name, err)
-}
-
-// UpdateService updates target port of a Gerrit EDP Component.
-func (s *K8SService) UpdateService(svc *coreV1Api.Service, nodePort int32) error {
-	ctx := context.Background()
-	ports := svc.Spec.Ports
-
-	svc.Spec.Ports = updatePort(ports, "ssh", nodePort)
-
-	_, err := s.CoreClient.Services(svc.Namespace).Update(ctx, svc, metaV1.UpdateOptions{})
-	if err != nil {
-		return fmt.Errorf("faile to update %q service: %w", svc.Name, err)
-	}
-
-	return nil
-}
-
 func newGerritSecret(name, gerritName, namespace string, data map[string][]byte) *coreV1Api.Secret {
 	return &coreV1Api.Secret{
 		ObjectMeta: metaV1.ObjectMeta{
@@ -381,19 +255,6 @@ func newRestConfig() (*rest.Config, error) {
 	}
 
 	return restConfig, nil
-}
-
-func updatePort(ports []coreV1Api.ServicePort, name string, nodePort int32) []coreV1Api.ServicePort {
-	for i, p := range ports {
-		if p.Name == name {
-			p.Port = nodePort
-			p.TargetPort.IntVal = nodePort
-		}
-
-		ports[i] = p
-	}
-
-	return ports
 }
 
 func (s *K8SService) CreateConfigMap(instance *gerritApi.Gerrit, configMapName string, configMapData map[string]string) error {

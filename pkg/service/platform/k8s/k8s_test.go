@@ -5,11 +5,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	coreV1Api "k8s.io/api/core/v1"
 	networkingV1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	fakeClient "k8s.io/client-go/kubernetes/fake"
 	corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
+	k8sTesting "k8s.io/client-go/testing"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 )
@@ -125,8 +127,8 @@ func TestK8SService_CreateSecret(t *testing.T) {
 						Namespace: "default",
 					},
 				},
-				secretName: "ssh-key",
-				data:       map[string][]byte{"ssh-key": []byte("test")},
+				secretName: "test-secret",
+				data:       map[string][]byte{"test-secret": []byte("test")},
 				labels:     map[string]string{"test-label": "test-label-value"},
 			},
 			wantErr: require.NoError,
@@ -148,4 +150,29 @@ func TestK8SService_CreateSecret(t *testing.T) {
 			tt.wantErr(t, s.CreateSecret(tt.args.gerrit, tt.args.secretName, tt.args.data, tt.args.labels))
 		})
 	}
+}
+
+func TestK8SService_GetSecretData(t *testing.T) {
+	t.Parallel()
+
+	clientset := fakeClient.NewSimpleClientset(&coreV1Api.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "present", Namespace: "default"},
+		Data:       map[string][]byte{"key": []byte("value")},
+	})
+	clientset.PrependReactor("get", "secrets", func(action k8sTesting.Action) (bool, runtime.Object, error) {
+		return action.(k8sTesting.GetAction).GetName() == "refused", nil, assert.AnError
+	})
+
+	s := &K8SService{CoreClient: clientset.CoreV1()}
+
+	data, err := s.GetSecretData("default", "present")
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]byte{"key": []byte("value")}, data)
+
+	data, err = s.GetSecretData("default", "absent")
+	require.NoError(t, err)
+	assert.Nil(t, data)
+
+	_, err = s.GetSecretData("default", "refused")
+	require.ErrorIs(t, err, assert.AnError)
 }

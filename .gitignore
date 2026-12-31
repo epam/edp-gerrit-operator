@@ -80,5 +80,3 @@ tags
 .idea/**
 vendor/**
 # # End of https://www.gitignore.io/api/go,vim,emacs,visualstudiocode
-
-gerrit-ssh-host-keys/

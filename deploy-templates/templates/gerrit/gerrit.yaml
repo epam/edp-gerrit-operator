@@ -7,5 +7,4 @@ spec:
   keycloakSpec:
     # SSO enabled is deprecated and we configure Keycloak via Helm chart
     enabled: false
-  sshPort: {{ .Values.global.gerritSSHPort }}
 {{end}}

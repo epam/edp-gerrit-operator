@@ -64,12 +64,6 @@ spec:
               restAPIUrl:
                 description: RestAPIUrl gerrit http full api url.
                 type: string
-              sshPort:
-                format: int32
-                type: integer
-              sshUrl:
-                description: SSHUrl gerrit ssh url.
-                type: string
             required:
             - keycloakSpec
             type: object
