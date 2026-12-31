@@ -8,8 +8,6 @@ import (
 
 	platform "github.com/epam/edp-gerrit-operator/v2/pkg/service/platform"
 
-	resty "gopkg.in/resty.v1"
-
 	v1 "github.com/epam/edp-gerrit-operator/v2/api/v1"
 )
 
@@ -97,20 +95,6 @@ func (_m *ClientInterface) ChangeGet(changeID string) (*gerrit.Change, error) {
 	return r0, r1
 }
 
-// ChangePassword provides a mock function with given fields: username, password
-func (_m *ClientInterface) ChangePassword(username string, password string) error {
-	ret := _m.Called(username, password)
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(string, string) error); ok {
-		r0 = rf(username, password)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
-}
-
 // CheckCredentials provides a mock function with given fields:
 func (_m *ClientInterface) CheckCredentials() (int, error) {
 	ret := _m.Called()
@@ -125,29 +109,6 @@ func (_m *ClientInterface) CheckCredentials() (int, error) {
 	var r1 error
 	if rf, ok := ret.Get(1).(func() error); ok {
 		r1 = rf()
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// CheckGroup provides a mock function with given fields: groupName
-func (_m *ClientInterface) CheckGroup(groupName string) (*int, error) {
-	ret := _m.Called(groupName)
-
-	var r0 *int
-	if rf, ok := ret.Get(0).(func(string) *int); ok {
-		r0 = rf(groupName)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*int)
-		}
-	}
-
-	var r1 error
-	if rf, ok := ret.Get(1).(func(string) error); ok {
-		r1 = rf(groupName)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -192,13 +153,13 @@ func (_m *ClientInterface) CreateProject(prj *gerrit.Project) error {
 	return r0
 }
 
-// CreateUser provides a mock function with given fields: username, password, fullName, publicKey
-func (_m *ClientInterface) CreateUser(username string, password string, fullName string, publicKey string) error {
-	ret := _m.Called(username, password, fullName, publicKey)
+// CreateUser provides a mock function with given fields: username, password, fullName
+func (_m *ClientInterface) CreateUser(username string, password string, fullName string) error {
+	ret := _m.Called(username, password, fullName)
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(string, string, string, string) error); ok {
-		r0 = rf(username, password, fullName, publicKey)
+	if rf, ok := ret.Get(0).(func(string, string, string) error); ok {
+		r0 = rf(username, password, fullName)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -271,22 +232,20 @@ func (_m *ClientInterface) GetProject(name string) (*gerrit.Project, error) {
 	return r0, r1
 }
 
-// InitAdminUser provides a mock function with given fields: instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey
-func (_m *ClientInterface) InitAdminUser(instance *v1.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string, gerritAdminPublicKey string) (*v1.Gerrit, error) {
-	ret := _m.Called(instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey)
+// GroupExists provides a mock function with given fields: groupName
+func (_m *ClientInterface) GroupExists(groupName string) (bool, error) {
+	ret := _m.Called(groupName)
 
-	var r0 *v1.Gerrit
-	if rf, ok := ret.Get(0).(func(*v1.Gerrit, platform.PlatformService, string, string, string) *v1.Gerrit); ok {
-		r0 = rf(instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey)
+	var r0 bool
+	if rf, ok := ret.Get(0).(func(string) bool); ok {
+		r0 = rf(groupName)
 	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*v1.Gerrit)
-		}
+		r0 = ret.Get(0).(bool)
 	}
 
 	var r1 error
-	if rf, ok := ret.Get(1).(func(*v1.Gerrit, platform.PlatformService, string, string, string) error); ok {
-		r1 = rf(instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey)
+	if rf, ok := ret.Get(1).(func(string) error); ok {
+		r1 = rf(groupName)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -294,13 +253,27 @@ func (_m *ClientInterface) InitAdminUser(instance *v1.Gerrit, platformService pl
 	return r0, r1
 }
 
-// InitAllProjects provides a mock function with given fields: instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey
-func (_m *ClientInterface) InitAllProjects(instance *v1.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string, gerritAdminPublicKey string) error {
-	ret := _m.Called(instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey)
+// InitAdminUser provides a mock function with given fields: instance, platformService, GerritScriptsPath, podName
+func (_m *ClientInterface) InitAdminUser(instance *v1.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string) error {
+	ret := _m.Called(instance, platformService, GerritScriptsPath, podName)
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(*v1.Gerrit, platform.PlatformService, string, string, string) error); ok {
-		r0 = rf(instance, platformService, GerritScriptsPath, podName, gerritAdminPublicKey)
+	if rf, ok := ret.Get(0).(func(*v1.Gerrit, platform.PlatformService, string, string) error); ok {
+		r0 = rf(instance, platformService, GerritScriptsPath, podName)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// InitAllProjects provides a mock function with given fields: instance, platformService, GerritScriptsPath, podName
+func (_m *ClientInterface) InitAllProjects(instance *v1.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string) error {
+	ret := _m.Called(instance, platformService, GerritScriptsPath, podName)
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(*v1.Gerrit, platform.PlatformService, string, string) error); ok {
+		r0 = rf(instance, platformService, GerritScriptsPath, podName)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -315,20 +288,6 @@ func (_m *ClientInterface) InitNewRestClient(instance *v1.Gerrit, url string, us
 	var r0 error
 	if rf, ok := ret.Get(0).(func(*v1.Gerrit, string, string, string) error); ok {
 		r0 = rf(instance, url, user, password)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
-}
-
-// InitNewSshClient provides a mock function with given fields: userName, privateKey, host, port
-func (_m *ClientInterface) InitNewSshClient(userName string, privateKey []byte, host string, port int32) error {
-	ret := _m.Called(userName, privateKey, host, port)
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(string, []byte, string, int32) error); ok {
-		r0 = rf(userName, privateKey, host, port)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -382,17 +341,15 @@ func (_m *ClientInterface) ListProjects(_type string) ([]gerrit.Project, error) 
 	return r0, r1
 }
 
-// Resty provides a mock function with given fields:
-func (_m *ClientInterface) Resty() *resty.Client {
-	ret := _m.Called()
+// ReplacePassword provides a mock function with given fields: url, username, currentPassword, newPassword
+func (_m *ClientInterface) ReplacePassword(url string, username string, currentPassword string, newPassword string) error {
+	ret := _m.Called(url, username, currentPassword, newPassword)
 
-	var r0 *resty.Client
-	if rf, ok := ret.Get(0).(func() *resty.Client); ok {
-		r0 = rf()
+	var r0 error
+	if rf, ok := ret.Get(0).(func(string, string, string, string) error); ok {
+		r0 = rf(url, username, currentPassword, newPassword)
 	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*resty.Client)
-		}
+		r0 = ret.Error(0)
 	}
 
 	return r0

@@ -971,22 +971,6 @@ The field is kept for backward compatibility of existing Gerrit resources.<br/>
           RestAPIUrl gerrit http full api url.<br/>
         </td>
         <td>false</td>
-      </tr><tr>
-        <td><b>sshPort</b></td>
-        <td>integer</td>
-        <td>
-          <br/>
-          <br/>
-            <i>Format</i>: int32<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b>sshUrl</b></td>
-        <td>string</td>
-        <td>
-          SSHUrl gerrit ssh url.<br/>
-        </td>
-        <td>false</td>
       </tr></tbody>
 </table>
 

@@ -36,17 +36,7 @@ type PlatformService interface {
 
 	CreateSecret(gerrit *gerritApi.Gerrit, name string, data map[string][]byte, labels map[string]string) error
 
-	GetSecret(namespace, name string) (map[string][]byte, error)
-
 	IsDeploymentReady(instance *gerritApi.Gerrit) (bool, error)
-
-	PatchDeploymentEnv(gerrit *gerritApi.Gerrit, env []coreV1Api.EnvVar) error
-
-	GetDeploymentSSHPort(gerrit *gerritApi.Gerrit) (int32, error)
-
-	GetService(namespace, name string) (*coreV1Api.Service, error)
-
-	UpdateService(svc *coreV1Api.Service, port int32) error
 
 	CreateConfigMap(instance *gerritApi.Gerrit, configMapName string, configMapData map[string]string) error
 }

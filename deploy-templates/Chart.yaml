@@ -67,7 +67,6 @@ annotations:
       spec:
         keycloakSpec:
           enabled: true
-        sshPort: 30024
     - apiVersion: v2.edp.epam.com/v1
       kind: GerritGroup
       metadata:

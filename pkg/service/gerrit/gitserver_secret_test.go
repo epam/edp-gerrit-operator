@@ -32,10 +32,12 @@ type exposeEnv struct {
 	gerritClient *gerritClientMocks.ClientInterface
 }
 
-func newExposeEnv(t *testing.T, secrets ...*coreV1Api.Secret) *exposeEnv {
+// newSecretStore returns a platform service that keeps its Secrets in a fake cluster with the given ones.
+func newSecretStore(
+	t *testing.T,
+	secrets ...*coreV1Api.Secret,
+) (*pmock.PlatformService, *k8sFake.Clientset, *runtime.Scheme) {
 	t.Helper()
-
-	instance := CreateGerritInstance()
 
 	scheme := runtime.NewScheme()
 	require.NoError(t, gerritApi.AddToScheme(scheme))
@@ -43,23 +45,30 @@ func newExposeEnv(t *testing.T, secrets ...*coreV1Api.Secret) *exposeEnv {
 	clientset := k8sFake.NewClientset()
 
 	for _, secret := range secrets {
-		_, err := clientset.CoreV1().Secrets(instance.Namespace).Create(context.Background(), secret, metaV1.CreateOptions{})
+		_, err := clientset.CoreV1().Secrets(namespace).Create(context.Background(), secret, metaV1.CreateOptions{})
 		require.NoError(t, err)
 	}
 
 	store := &k8s.K8SService{Scheme: scheme, CoreClient: clientset.CoreV1()}
 
 	ps := &pmock.PlatformService{}
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return(h, sc, nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(CreateService(servicePort), nil)
-	ps.On("GetSecret", instance.Namespace, instance.Name+admin).Return(map[string][]byte{}, nil)
 	ps.On("GetSecretData", mock.Anything, mock.Anything).Return(store.GetSecretData)
 	ps.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(store.CreateSecret)
 
+	return ps, clientset, scheme
+}
+
+func newExposeEnv(t *testing.T, secrets ...*coreV1Api.Secret) *exposeEnv {
+	t.Helper()
+
+	instance := CreateGerritInstance()
+
+	ps, clientset, scheme := newSecretStore(t, secrets...)
+	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return(h, sc, nil)
+
 	gerritClient := &gerritClientMocks.ClientInterface{}
 	gerritClient.On("InitNewRestClient", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
-	gerritClient.On("InitNewSshClient", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
-	gerritClient.On("CreateUser", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	gerritClient.On("CreateUser", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
 	return &exposeEnv{
 		service: ComponentService{
@@ -83,11 +92,13 @@ func (e *exposeEnv) secret(name string) (*coreV1Api.Secret, error) {
 	return e.clientset.CoreV1().Secrets(e.instance.Namespace).Get(context.Background(), name, metaV1.GetOptions{})
 }
 
+func newSecret(secretName string, data map[string][]byte) *coreV1Api.Secret {
+	return &coreV1Api.Secret{ObjectMeta: metaV1.ObjectMeta{Name: secretName, Namespace: namespace}, Data: data}
+}
+
 func ciUserSecret(userPassword string) *coreV1Api.Secret {
-	return &coreV1Api.Secret{
-		ObjectMeta: metaV1.ObjectMeta{Name: formatSecretName(name, spec.GerritDefaultCiUserSecretPostfix), Namespace: namespace},
-		Data:       map[string][]byte{password: []byte(userPassword)},
-	}
+	return newSecret(formatSecretName(name, spec.GerritDefaultCiUserSecretPostfix),
+		map[string][]byte{password: []byte(userPassword)})
 }
 
 func TestComponentService_ExposeConfiguration_CreatesGitServerSecret(t *testing.T) {

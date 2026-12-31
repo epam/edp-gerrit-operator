@@ -45,8 +45,6 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | gerrit.resources.limits.memory | string | `"2Gi"` |  |
 | gerrit.resources.requests.cpu | string | `"100m"` |  |
 | gerrit.resources.requests.memory | string | `"512Mi"` |  |
-| gerrit.sshHostKeys.enabled | bool | `false` | Flag for enabling SSH host key injection from a pre-created Secret |
-| gerrit.sshHostKeys.secret | string | `"gerrit-ssh-host-keys"` | Name of the secret containing the SSH host key pairs |
 | gerrit.sso.enabled | bool | `true` |  |
 | gerrit.sso.keycloakUrl | string | `"https://keycloak.example.com/auth"` | Keycloak URL. |
 | gerrit.sso.kind | string | `"KeycloakRealm"` |  |
@@ -54,11 +52,10 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | gerrit.sso.quickLink.enabled | bool | `true` |  |
 | gerrit.storage.size | string | `"1Gi"` | Size for Gerrit data volume |
 | gerrit.tolerations | list | `[]` |  |
-| gerrit.version | string | `"3.14.2"` | Define gerrit docker image tag |
+| gerrit.version | string | `"3.14.2"` | Define gerrit docker image tag. Lowest supported version: 3.14 |
 | global.admins | list | `["stub_user_one@example.com"]` | Administrators of your tenant |
 | global.developers | list | `["stub_user_one@example.com","stub_user_two@example.com"]` | Developers of your tenant |
 | global.dnsWildCard | string | `nil` | a cluster DNS wildcard name |
-| global.gerritSSHPort | string | `"30022"` | Gerrit SSH node port |
 | global.openshift.deploymentType | string | `"deployments"` | Which type of kind will be deployed to Openshift (values: deployments/deploymentConfigs) |
 | global.platform | string | `"openshift"` | platform type that can be "kubernetes" or "openshift" |
 | groupMemberSyncInterval | string | `"30m"` | If not defined the exponential formula with the max value of 1hr will be used |

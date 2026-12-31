@@ -12,7 +12,6 @@ package com.epam.edp.gerrit {
         String name
       -- spec --
         KeycloakSpec keycloakSpec
-        Integer sshPort
       -- status --
         Boolean available
         Date lastTimeUpdated
@@ -29,7 +28,6 @@ package com.epam.edp.gerrit {
 }
 
 Gerrit -u-> JenkinsScript : creates (jenkins-plugin-config)
-Gerrit -u-> JenkinsServiceAccount : creates (gerrit-ciuser-sshkey)
 Gerrit -u-> KeycloakClient : creates
 Gerrit .u.> GitServer : creates
 class LocalObjectReference {

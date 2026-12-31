@@ -94,34 +94,6 @@ func (_m *PlatformService) ExecInPod(namespace string, podName string, command [
 	return r0, r1, r2
 }
 
-// GetDeploymentSSHPort provides a mock function with given fields: gerrit
-func (_m *PlatformService) GetDeploymentSSHPort(gerrit *v1.Gerrit) (int32, error) {
-	ret := _m.Called(gerrit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetDeploymentSSHPort")
-	}
-
-	var r0 int32
-	var r1 error
-	if rf, ok := ret.Get(0).(func(*v1.Gerrit) (int32, error)); ok {
-		return rf(gerrit)
-	}
-	if rf, ok := ret.Get(0).(func(*v1.Gerrit) int32); ok {
-		r0 = rf(gerrit)
-	} else {
-		r0 = ret.Get(0).(int32)
-	}
-
-	if rf, ok := ret.Get(1).(func(*v1.Gerrit) error); ok {
-		r1 = rf(gerrit)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetExternalEndpoint provides a mock function with given fields: namespace, name
 func (_m *PlatformService) GetExternalEndpoint(namespace string, name string) (string, string, error) {
 	ret := _m.Called(namespace, name)
@@ -187,36 +159,6 @@ func (_m *PlatformService) GetPods(namespace string, filter *metav1.ListOptions)
 	return r0, r1
 }
 
-// GetSecret provides a mock function with given fields: namespace, name
-func (_m *PlatformService) GetSecret(namespace string, name string) (map[string][]byte, error) {
-	ret := _m.Called(namespace, name)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetSecret")
-	}
-
-	var r0 map[string][]byte
-	var r1 error
-	if rf, ok := ret.Get(0).(func(string, string) (map[string][]byte, error)); ok {
-		return rf(namespace, name)
-	}
-	if rf, ok := ret.Get(0).(func(string, string) map[string][]byte); ok {
-		r0 = rf(namespace, name)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(map[string][]byte)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(string, string) error); ok {
-		r1 = rf(namespace, name)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetSecretData provides a mock function with given fields: namespace, name
 func (_m *PlatformService) GetSecretData(namespace string, name string) (map[string][]byte, error) {
 	ret := _m.Called(namespace, name)
@@ -235,36 +177,6 @@ func (_m *PlatformService) GetSecretData(namespace string, name string) (map[str
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(map[string][]byte)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(string, string) error); ok {
-		r1 = rf(namespace, name)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// GetService provides a mock function with given fields: namespace, name
-func (_m *PlatformService) GetService(namespace string, name string) (*corev1.Service, error) {
-	ret := _m.Called(namespace, name)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetService")
-	}
-
-	var r0 *corev1.Service
-	var r1 error
-	if rf, ok := ret.Get(0).(func(string, string) (*corev1.Service, error)); ok {
-		return rf(namespace, name)
-	}
-	if rf, ok := ret.Get(0).(func(string, string) *corev1.Service); ok {
-		r0 = rf(namespace, name)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*corev1.Service)
 		}
 	}
 
@@ -303,42 +215,6 @@ func (_m *PlatformService) IsDeploymentReady(instance *v1.Gerrit) (bool, error) 
 	}
 
 	return r0, r1
-}
-
-// PatchDeploymentEnv provides a mock function with given fields: gerrit, env
-func (_m *PlatformService) PatchDeploymentEnv(gerrit *v1.Gerrit, env []corev1.EnvVar) error {
-	ret := _m.Called(gerrit, env)
-
-	if len(ret) == 0 {
-		panic("no return value specified for PatchDeploymentEnv")
-	}
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(*v1.Gerrit, []corev1.EnvVar) error); ok {
-		r0 = rf(gerrit, env)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
-}
-
-// UpdateService provides a mock function with given fields: svc, port
-func (_m *PlatformService) UpdateService(svc *corev1.Service, port int32) error {
-	ret := _m.Called(svc, port)
-
-	if len(ret) == 0 {
-		panic("no return value specified for UpdateService")
-	}
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(*corev1.Service, int32) error); ok {
-		r0 = rf(svc, port)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
 }
 
 // NewPlatformService creates a new instance of PlatformService. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.

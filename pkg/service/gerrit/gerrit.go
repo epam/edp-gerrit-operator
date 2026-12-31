@@ -11,7 +11,6 @@ import (
 	"github.com/dchest/uniuri"
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
-	coreV1Api "k8s.io/api/core/v1"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -29,11 +28,8 @@ import (
 var log = ctrl.Log.WithName("service_gerrit")
 
 const (
-	user      = "user"
-	password  = "password"
-	rsaID     = "id_rsa"
-	rsaIDFile = "id_rsa.pub"
-	admin     = "-admin"
+	user     = "user"
+	password = "password"
 
 	secretTypeLabel      = "app.edp.epam.com/secret-type"
 	secretTypeRepository = "repository"
@@ -46,10 +42,8 @@ const (
 // Interface expresses behavior of the Gerrit EDP Component.
 type Interface interface {
 	IsDeploymentReady(instance *gerritApi.Gerrit) (bool, error)
-	Configure(instance *gerritApi.Gerrit) (*gerritApi.Gerrit, bool, error)
+	Configure(instance *gerritApi.Gerrit) error
 	ExposeConfiguration(ctx context.Context, instance *gerritApi.Gerrit) (*gerritApi.Gerrit, error)
-	GetGerritSSHUrl(instance *gerritApi.Gerrit) (string, error)
-	GetServicePort(instance *gerritApi.Gerrit) (int32, error)
 	GetRestClient(gerritInstance *gerritApi.Gerrit) (gerritClient.ClientInterface, error)
 	GetGitClient(ctx context.Context, child Child, workDir string) (*git.Client, error)
 }
@@ -105,15 +99,10 @@ func (s ComponentService) IsDeploymentReady(instance *gerritApi.Gerrit) (bool, e
 }
 
 // Configure contains logic related to self configuration of the Gerrit EDP Component.
-func (s ComponentService) Configure(instance *gerritApi.Gerrit) (*gerritApi.Gerrit, bool, error) {
-	gerritUrl, err := s.GetGerritSSHUrl(instance)
-	if err != nil {
-		return instance, false, errors.Wrap(err, "unable to get Gerrit SSH URL")
-	}
-
+func (s ComponentService) Configure(instance *gerritApi.Gerrit) error {
 	executableFilePath, err := platformHelper.GetExecutableFilePath()
 	if err != nil {
-		return instance, false, errors.Wrap(err, "unable to get executable file path")
+		return errors.Wrap(err, "unable to get executable file path")
 	}
 
 	gerritScriptsPath := platformHelper.LocalScriptsRelativePath
@@ -121,9 +110,11 @@ func (s ComponentService) Configure(instance *gerritApi.Gerrit) (*gerritApi.Gerr
 		gerritScriptsPath = filepath.FromSlash(fmt.Sprintf("%v/../%v/%v", executableFilePath, platformHelper.LocalConfigsRelativePath, platformHelper.DefaultScriptsDirectory))
 	}
 
+	adminSecretName := formatSecretName(instance.Name, spec.GerritAdminSecretPostfix)
+
 	err = s.PlatformService.CreateSecret(
 		instance,
-		instance.Name+"-admin-password",
+		adminSecretName,
 		map[string][]byte{
 			user:     []byte(spec.GerritDefaultAdminUser),
 			password: []byte(uniuri.New()),
@@ -131,165 +122,94 @@ func (s ComponentService) Configure(instance *gerritApi.Gerrit) (*gerritApi.Gerr
 		map[string]string{},
 	)
 	if err != nil {
-		return instance, false, errors.Wrapf(err, "failed to create admin Secret %s for Gerrit", instance.Name+"-admin-password")
-	}
-
-	sshPortService, err := s.GetServicePort(instance)
-	if err != nil {
-		return instance, false, err
-	}
-
-	sshPort, err := s.PlatformService.GetDeploymentSSHPort(instance)
-	if err != nil {
-		return instance, false, fmt.Errorf("failed to get SSH port for Gerrit instance %q: %w", instance.Name, err)
-	}
-
-	service, err := s.PlatformService.GetService(instance.Namespace, instance.Name)
-	if err != nil {
-		return instance, false, errors.Wrap(err, "unable to get Gerrit service")
-	}
-
-	err = s.PlatformService.UpdateService(service, sshPortService)
-	if err != nil {
-		return instance, false, errors.Wrapf(err, "unable to update Gerrit service")
-	}
-
-	dUpdated, err := s.updateDeploymentConfigPort(sshPort, sshPortService, instance)
-	if err != nil {
-		return instance, false, err
-	}
-
-	if dUpdated {
-		return instance, true, nil
+		return errors.Wrapf(err, "failed to create admin Secret %s for Gerrit", adminSecretName)
 	}
 
 	gerritApiUrl, err := s.getGerritRestApiUrl(instance)
 	if err != nil {
-		return instance, false, errors.Wrapf(err, "failed to get Gerrit REST API URL %v/%v", instance.Namespace, instance.Name)
+		return errors.Wrapf(err, "failed to get Gerrit REST API URL %v/%v", instance.Namespace, instance.Name)
 	}
 
 	gerritAdminPassword, err := s.getGerritAdminPassword(instance)
 	if err != nil {
-		return instance, false, errors.Wrapf(err, "failed to get Gerrit admin password from secret for %s/%s", instance.Namespace, instance.Name)
+		return errors.Wrapf(err, "failed to get Gerrit admin password from secret for %s/%s", instance.Namespace, instance.Name)
 	}
 
 	podList, err := s.PlatformService.GetPods(instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name})
 	if err != nil || len(podList.Items) != 1 {
-		return instance, false, errors.Wrapf(err, "unable to determine Gerrit pod name: %v", len(podList.Items))
+		return errors.Wrapf(err, "unable to determine Gerrit pod name: %v", len(podList.Items))
 	}
 
-	_, gerritAdminPublicKey, err := s.createSSHKeyPairs(instance, instance.Name+admin)
-	if err != nil {
-		return instance, false, errors.Wrapf(err, "failed to create Gerrit admin SSH keypair %v/%v", instance.Namespace, instance.Name)
-	}
+	podName := podList.Items[0].Name
 
 	err = s.gerritClient.InitNewRestClient(instance, gerritApiUrl, spec.GerritDefaultAdminUser, gerritAdminPassword)
 	if err != nil {
-		return instance, false, errors.Wrapf(err, "failed to initialize Gerrit REST client for %v/%v", instance.Namespace, instance.Name)
+		return errors.Wrapf(err, "failed to initialize Gerrit REST client for %v/%v", instance.Namespace, instance.Name)
 	}
 
 	status, err := s.gerritClient.CheckCredentials()
 	if (status != http.StatusUnauthorized && status >= http.StatusBadRequest && status <= http.StatusHTTPVersionNotSupported) || err != nil {
-		return instance, false, errors.Wrap(err, "failed to check credentials in Gerrit")
+		return errors.Wrap(err, "failed to check credentials in Gerrit")
 	}
 
 	if status == http.StatusUnauthorized {
-		// apparently we are trying to retry with default password
-		err = s.gerritClient.InitNewRestClient(instance, gerritApiUrl, spec.GerritDefaultAdminUser, spec.GerritDefaultAdminPassword)
+		err = s.bootstrapAdminPassword(instance, gerritApiUrl, gerritAdminPassword, gerritScriptsPath, podName)
 		if err != nil {
-			return instance, false, errors.Wrapf(err, "Failed to initialize Gerrit REST client for %v/%v", instance.Namespace, instance.Name)
-		}
-
-		status, err = s.gerritClient.CheckCredentials()
-		if (status != http.StatusUnauthorized && status >= http.StatusBadRequest && status <= http.StatusHTTPVersionNotSupported) || err != nil {
-			return instance, false, errors.Wrap(err, "failed to check credentials in Gerrit")
-		}
-
-		if status == http.StatusUnauthorized {
-			var adminInstance *gerritApi.Gerrit
-
-			adminInstance, err = s.gerritClient.InitAdminUser(instance, s.PlatformService, gerritScriptsPath, podList.Items[0].Name,
-				string(gerritAdminPublicKey))
-			if err != nil {
-				return adminInstance, false, errors.Wrap(err, "failed to initialize Gerrit Admin User")
-			}
-		}
-
-		err = s.setGerritAdminUserPassword(instance, gerritUrl, gerritAdminPassword, gerritApiUrl, sshPortService)
-		if err != nil {
-			return instance, false, err
+			return fmt.Errorf("failed to set Gerrit admin password for %s/%s: %w",
+				instance.Namespace, instance.Name, err)
 		}
 	}
 
-	gerritSecretName := instance.Name + admin
-
-	gerritAdminSshKeys, err := s.PlatformService.GetSecret(instance.Namespace, instance.Name+admin)
-	if err != nil {
-		return instance, false, fmt.Errorf("failed to get secret %q for gerrit: %w", gerritSecretName, err)
-	}
-
-	podName := podList.Items[0].Name
 	command := []string{"/bin/sh", "-c", "chown -R gerrit2:gerrit2 /var/gerrit/review_site"}
 
 	_, _, err = s.PlatformService.ExecInPod(instance.Namespace, podName, command)
 	if err != nil {
-		return instance, false, fmt.Errorf("failed to exec command %q in a pod %q: %w", strings.Join(command, " "), podName, err)
+		return fmt.Errorf("failed to exec command %q in a pod %q: %w", strings.Join(command, " "), podName, err)
 	}
 
-	err = s.gerritClient.InitNewSshClient(spec.GerritDefaultAdminUser, gerritAdminSshKeys[rsaID], gerritUrl, sshPortService)
+	ciToolsExists, err := s.gerritClient.GroupExists(spec.GerritCIToolsGroupName)
 	if err != nil {
-		return instance, false, fmt.Errorf("failed to init ssh client for gerrit: %w", err)
+		return fmt.Errorf("failed to check Gerrit group %q: %w", spec.GerritCIToolsGroupName, err)
 	}
 
-	ciToolsStatus, err := s.gerritClient.CheckGroup(spec.GerritCIToolsGroupName)
+	projectBootstrappersExists, err := s.gerritClient.GroupExists(spec.GerritProjectBootstrappersGroupName)
 	if err != nil {
-		return instance, false, fmt.Errorf("failed to check Gerrit group %q: %w", spec.GerritCIToolsGroupName, err)
+		return fmt.Errorf("failed to check Gerrit group %q: %w", spec.GerritProjectBootstrappersGroupName, err)
 	}
 
-	projectBootstrappersStatus, err := s.gerritClient.CheckGroup(spec.GerritProjectBootstrappersGroupName)
-	if err != nil {
-		return instance, false, fmt.Errorf("failed to check Gerrit group %q: %w", spec.GerritProjectBootstrappersGroupName, err)
-	}
-
-	if *ciToolsStatus == http.StatusNotFound || *projectBootstrappersStatus == http.StatusNotFound {
-		err = s.gerritClient.InitNewSshClient(spec.GerritDefaultAdminUser, gerritAdminSshKeys[rsaID], gerritUrl, sshPortService)
-		if err != nil {
-			return instance, false, fmt.Errorf("failed to init ssh client for gerrit: %w", err)
-		}
-
+	if !ciToolsExists || !projectBootstrappersExists {
 		const errTemplate = "failed to create Gerrit group %q: %w"
 
 		_, err = s.gerritClient.CreateGroup(spec.GerritCIToolsGroupName, spec.GerritCIToolsGroupDescription,
 			true)
 		if err != nil {
-			return instance, false, fmt.Errorf(errTemplate, spec.GerritCIToolsGroupName, err)
+			return fmt.Errorf(errTemplate, spec.GerritCIToolsGroupName, err)
 		}
 
 		_, err = s.gerritClient.CreateGroup(spec.GerritProjectBootstrappersGroupName,
 			spec.GerritProjectBootstrappersGroupDescription, true)
 		if err != nil {
-			return instance, false, fmt.Errorf(errTemplate, spec.GerritProjectBootstrappersGroupName, err)
+			return fmt.Errorf(errTemplate, spec.GerritProjectBootstrappersGroupName, err)
 		}
 
 		_, err = s.gerritClient.CreateGroup(spec.GerritProjectDevelopersGroupName,
 			spec.GerritProjectDevelopersGroupNameDescription, true)
 		if err != nil {
-			return instance, false, fmt.Errorf(errTemplate, spec.GerritProjectDevelopersGroupName, err)
+			return fmt.Errorf(errTemplate, spec.GerritProjectDevelopersGroupName, err)
 		}
 
 		_, err = s.gerritClient.CreateGroup(spec.GerritReadOnlyGroupName, "", true)
 		if err != nil {
-			return instance, false, fmt.Errorf(errTemplate, spec.GerritReadOnlyGroupName, err)
+			return fmt.Errorf(errTemplate, spec.GerritReadOnlyGroupName, err)
 		}
 
-		err = s.gerritClient.InitAllProjects(instance, s.PlatformService, gerritScriptsPath, podList.Items[0].Name,
-			string(gerritAdminPublicKey))
+		err = s.gerritClient.InitAllProjects(instance, s.PlatformService, gerritScriptsPath, podName)
 		if err != nil {
-			return instance, false, errors.Wrapf(err, "failed to initialize Gerrit All-Projects project")
+			return errors.Wrapf(err, "failed to initialize Gerrit All-Projects project")
 		}
 	}
 
-	return instance, false, nil
+	return nil
 }
 
 // ExposeConfiguration describes integration points of the Gerrit EDP Component for the other Operators and Components.
@@ -297,18 +217,13 @@ func (s ComponentService) ExposeConfiguration(ctx context.Context, instance *ger
 	vLog := log.WithValues("gerrit", instance.Name)
 	vLog.Info("start exposing configuration")
 
-	err := s.initRestClient(instance)
+	err := s.initRestClient(s.gerritClient, instance)
 	if err != nil {
 		return instance, errors.Wrapf(err, "Failed to init Gerrit REST client")
 	}
 
-	err = s.initSSHClient(instance)
-	if err != nil {
-		return instance, errors.Wrapf(err, "Failed to init Gerrit SSH client")
-	}
-
+	stored := instance.DeepCopy()
 	ciUserSecretName := formatSecretName(instance.Name, spec.GerritDefaultCiUserSecretPostfix)
-	ciUserSshSecretName := fmt.Sprintf("%s-ciuser%s", instance.Name, spec.SshKeyPostfix)
 
 	if err = s.PlatformService.CreateSecret(
 		instance,
@@ -331,32 +246,8 @@ func (s ComponentService) ExposeConfiguration(ctx context.Context, instance *ger
 			instance.Namespace, instance.Name)
 	}
 
-	privateKey, publicKey, err := helpers.GenerateKeyPairs()
-	if err != nil {
-		return instance, errors.Wrapf(err, "Unable to generate SSH key pairs for Gerrit")
-	}
-
-	err = s.PlatformService.CreateSecret(
-		instance,
-		ciUserSshSecretName,
-		map[string][]byte{
-			secretKeyUsername: []byte(spec.GerritDefaultCiUserUser),
-			rsaID:             privateKey,
-			rsaIDFile:         publicKey,
-		},
-		map[string]string{
-			secretTypeLabel: secretTypeRepository,
-		},
-	)
-	if err != nil {
-		return instance, errors.Wrapf(err, "Failed to create Secret with SSH key pairs for Gerrit")
-	}
-
-	ciUserSshKeyAnnotationKey := helpers.GenerateAnnotationKey(spec.EdpCiUSerSshKeySuffix)
-	s.setAnnotation(instance, ciUserSshKeyAnnotationKey, ciUserSshSecretName)
-
 	err = s.gerritClient.CreateUser(spec.GerritDefaultCiUserUser, string(ciUserCredentials[password]),
-		"EDP CI bot", string(publicKey))
+		"EDP CI bot")
 	if err != nil {
 		return instance, errors.Wrapf(err, "Failed to create ci user %v in Gerrit", spec.GerritDefaultCiUserUser)
 	}
@@ -381,11 +272,6 @@ func (s ComponentService) ExposeConfiguration(ctx context.Context, instance *ger
 	err = s.exposeArgoCDConfiguration(ctx, instance)
 	if err != nil {
 		return nil, err
-	}
-
-	err = s.client.Update(ctx, instance)
-	if err != nil {
-		return nil, errors.Wrap(err, "couldn't update project")
 	}
 
 	if instance.Spec.KeycloakSpec.Enabled {
@@ -415,31 +301,32 @@ func (s ComponentService) ExposeConfiguration(ctx context.Context, instance *ger
 
 		annotationKey := helpers.GenerateAnnotationKey(spec.IdentityServiceCredentialsSecretPostfix)
 		s.setAnnotation(instance, annotationKey, formatSecretName(instance.Name, spec.IdentityServiceCredentialsSecretPostfix))
+	}
 
-		err = s.client.Update(ctx, instance)
-		if err != nil {
-			return nil, errors.Wrap(err, "couldn't update annotations")
-		}
+	// The instance comes from the cache and can be older than the stored one: an update gives a conflict.
+	err = s.client.Patch(ctx, instance, client.MergeFrom(stored))
+	if err != nil {
+		return nil, errors.Wrap(err, "couldn't update annotations")
 	}
 
 	return instance, nil
 }
 
+// GetRestClient returns a new client with the stored admin password of the instance.
+// The controllers do not share a client: the password of an older client can be out of date.
 func (s ComponentService) GetRestClient(gerritInstance *gerritApi.Gerrit) (gerritClient.ClientInterface, error) {
-	if s.gerritClient.Resty() != nil {
-		return s.gerritClient, nil
-	}
+	cl := &gerritClient.Client{}
 
-	if err := s.initRestClient(gerritInstance); err != nil {
+	if err := s.initRestClient(cl, gerritInstance); err != nil {
 		return nil, errors.Wrap(err, "unable to init gerrit rest client")
 	}
 
-	return s.gerritClient, nil
+	return cl, nil
 }
 
-func (s *ComponentService) initRestClient(instance *gerritApi.Gerrit) error {
+func (s ComponentService) initRestClient(cl gerritClient.ClientInterface, instance *gerritApi.Gerrit) error {
 	vLog := log.WithValues("gerrit", instance.Name)
-	vLog.Info("init rest client")
+	vLog.V(1).Info("init rest client")
 
 	gerritAdminPassword, err := s.getGerritAdminPassword(instance)
 	if err != nil {
@@ -451,43 +338,12 @@ func (s *ComponentService) initRestClient(instance *gerritApi.Gerrit) error {
 		return errors.Wrapf(err, "Failed to get Gerrit REST API URL %v/%v", instance.Namespace, instance.Name)
 	}
 
-	err = s.gerritClient.InitNewRestClient(instance, gerritApiUrl, spec.GerritDefaultAdminUser, gerritAdminPassword)
+	err = cl.InitNewRestClient(instance, gerritApiUrl, spec.GerritDefaultAdminUser, gerritAdminPassword)
 	if err != nil {
 		return errors.Wrapf(err, "Failed to initialize Gerrit REST client for %v/%v", instance.Namespace, instance.Name)
 	}
 
-	vLog.Info("rest client has been initialized.")
-
-	return nil
-}
-
-func (s *ComponentService) initSSHClient(instance *gerritApi.Gerrit) error {
-	vLog := log.WithValues("gerrit", instance.Name)
-	vLog.Info("init ssh client")
-
-	gerritUrl, err := s.GetGerritSSHUrl(instance)
-	if err != nil {
-		return err
-	}
-
-	sshPortService, err := s.GetServicePort(instance)
-	if err != nil {
-		return err
-	}
-
-	secretName := instance.Name + admin
-
-	gerritAdminSshKeys, err := s.PlatformService.GetSecret(instance.Namespace, secretName)
-	if err != nil {
-		return fmt.Errorf("failed to fetch secret %q: %w", secretName, err)
-	}
-
-	err = s.gerritClient.InitNewSshClient(spec.GerritDefaultAdminUser, gerritAdminSshKeys[rsaID], gerritUrl, sshPortService)
-	if err != nil {
-		return errors.Wrapf(err, "Failed to init Gerrit SSH client %v/%v", instance.Namespace, instance.Name)
-	}
-
-	vLog.Info("ssh client has been initialized.")
+	vLog.V(1).Info("rest client has been initialized.")
 
 	return nil
 }
@@ -512,27 +368,8 @@ func (s ComponentService) getGerritRestApiUrl(instance *gerritApi.Gerrit) (strin
 	return gerritApiUrl, nil
 }
 
-func (s ComponentService) GetGerritSSHUrl(instance *gerritApi.Gerrit) (string, error) {
-	if instance.Spec.SSHUrl != "" {
-		return instance.Spec.SSHUrl, nil
-	}
-
-	gerritSSHUrl := fmt.Sprintf("%v.%v", instance.Name, instance.Namespace)
-
-	if !s.runningInCluster() {
-		h, _, err := s.PlatformService.GetExternalEndpoint(instance.Namespace, instance.Name)
-		if err != nil {
-			return "", errors.Wrapf(err, "Failed to get Service for %v/%v", instance.Namespace, instance.Name)
-		}
-
-		gerritSSHUrl = h
-	}
-
-	return gerritSSHUrl, nil
-}
-
 func (s ComponentService) getGerritAdminPassword(instance *gerritApi.Gerrit) (string, error) {
-	secretName := fmt.Sprintf("%s-admin-password", instance.Name)
+	secretName := formatSecretName(instance.Name, spec.GerritAdminSecretPostfix)
 
 	gerritAdminCredentials, err := s.PlatformService.GetSecretData(instance.Namespace, secretName)
 	if err != nil {
@@ -542,95 +379,34 @@ func (s ComponentService) getGerritAdminPassword(instance *gerritApi.Gerrit) (st
 	return string(gerritAdminCredentials[password]), nil
 }
 
-func (s ComponentService) createSSHKeyPairs(instance *gerritApi.Gerrit, secretName string) (privateKey, publicKey []byte, err error) {
-	secretData, err := s.PlatformService.GetSecretData(instance.Namespace, secretName)
-	if err != nil {
-		return nil, nil, errors.Wrapf(err, "Unable to get data from secret %v", secretName)
-	}
-
-	if secretData != nil {
-		return secretData[rsaID], secretData[rsaIDFile], nil
-	}
-
-	privateKey, publicKey, err = helpers.GenerateKeyPairs()
-	if err != nil {
-		return nil, nil, errors.Wrapf(err, "Unable to generate SSH key pairs for Gerrit")
-	}
-
-	if err := s.PlatformService.CreateSecret(
-		instance,
-		secretName,
-		map[string][]byte{
-			rsaID:     privateKey,
-			rsaIDFile: publicKey,
-		},
-		map[string]string{},
-	); err != nil {
-		return nil, nil, errors.Wrapf(err, "Failed to create Secret with SSH key pairs for Gerrit")
-	}
-
-	return
-}
-
-func (s ComponentService) setGerritAdminUserPassword(
+// bootstrapAdminPassword replaces the initial admin password with adminPassword.
+// It creates the admin account first if Gerrit refuses the initial password.
+func (s ComponentService) bootstrapAdminPassword(
 	instance *gerritApi.Gerrit,
-	gerritUrl, gerritAdminPassword, gerritApiUrl string,
-	sshPortService int32,
+	gerritApiUrl, adminPassword, gerritScriptsPath, podName string,
 ) error {
-	gerritAdminSshKeys, err := s.PlatformService.GetSecret(instance.Namespace, instance.Name+admin)
+	replacePassword := func() error {
+		return s.gerritClient.ReplacePassword(gerritApiUrl, spec.GerritDefaultAdminUser,
+			spec.GerritDefaultAdminPassword, adminPassword)
+	}
+
+	err := replacePassword()
+	if !gerritClient.IsErrUnauthorized(err) {
+		return err
+	}
+
+	err = s.gerritClient.InitAdminUser(instance, s.PlatformService, gerritScriptsPath, podName)
 	if err != nil {
-		return errors.Wrapf(err, "Failed to get Gerrit admin secret for %s/%s", instance.Namespace, instance.Name)
+		return fmt.Errorf("failed to initialize Gerrit Admin User: %w", err)
 	}
 
-	err = s.gerritClient.InitNewSshClient(spec.GerritDefaultAdminUser, gerritAdminSshKeys[rsaID], gerritUrl, sshPortService)
-	if err != nil {
-		return errors.Wrapf(err, "Failed to initialize Gerrit SSH client for %s/%s", instance.Namespace, instance.Name)
+	err = replacePassword()
+	if gerritClient.IsErrUnauthorized(err) {
+		return fmt.Errorf("password in Secret %s does not match Gerrit: %w",
+			formatSecretName(instance.Name, spec.GerritAdminSecretPostfix), err)
 	}
 
-	err = s.gerritClient.ChangePassword("admin", gerritAdminPassword)
-	if err != nil {
-		return errors.Wrapf(err, "Failed to set Gerrit admin password for %s/%s", instance.Namespace, instance.Name)
-	}
-
-	err = s.gerritClient.InitNewRestClient(instance, gerritApiUrl, spec.GerritDefaultAdminUser, gerritAdminPassword)
-	if err != nil {
-		return errors.Wrapf(err, "Failed to initialize Gerrit REST client for %s/%s", instance.Namespace, instance.Name)
-	}
-
-	return nil
-}
-
-func (s ComponentService) GetServicePort(instance *gerritApi.Gerrit) (int32, error) {
-	service, err := s.PlatformService.GetService(instance.Namespace, instance.Name)
-	if err != nil {
-		return 0, fmt.Errorf("failed to fetch service %q: %w", instance.Name, err)
-	}
-
-	for _, port := range service.Spec.Ports {
-		if port.Name == spec.SSHPortName {
-			return port.NodePort, nil
-		}
-	}
-
-	return 0, errors.New("Unable to determine Gerrit ssh port")
-}
-
-func (s ComponentService) updateDeploymentConfigPort(sshPort, sshPortService int32, instance *gerritApi.Gerrit) (bool, error) {
-	if sshPort != sshPortService || sshPort == 0 {
-		newEnv := []coreV1Api.EnvVar{
-			{
-				Name:  spec.SSHListnerEnvName,
-				Value: fmt.Sprintf("*:%d", sshPortService),
-			},
-		}
-		if err := s.PlatformService.PatchDeploymentEnv(instance, newEnv); err != nil {
-			return false, fmt.Errorf("failed to update %q env value: %w", spec.SSHListnerEnvName, err)
-		}
-
-		return true, nil
-	}
-
-	return false, nil
+	return err
 }
 
 // setAnnotation add key:value to current resource annotation.
@@ -686,7 +462,7 @@ func (s ComponentService) createGitServerSecret(instance *gerritApi.Gerrit, ciUs
 }
 
 // exposeArgoCDConfiguration creates argocd user in Gerrit and adds this user to the ReadOnly group.
-// It generates login/password and ssh private/public and stores them in secrets.
+// It stores the login argocd and a generated password in a Secret.
 func (s *ComponentService) exposeArgoCDConfiguration(_ context.Context, gerrit *gerritApi.Gerrit) error {
 	argoUserSecretName := formatSecretName(gerrit.Name, spec.GerritArgoUserSecretPostfix)
 	argoUserSecretData := map[string][]byte{
@@ -707,35 +483,16 @@ func (s *ComponentService) exposeArgoCDConfiguration(_ context.Context, gerrit *
 	argoUserAnnotationKey := helpers.GenerateAnnotationKey(spec.EdpArgoUserSuffix)
 	s.setAnnotation(gerrit, argoUserAnnotationKey, argoUserSecretName)
 
-	privateKey, publicKey, err := helpers.GenerateSSHED25519KeyPairs()
+	// CreateSecret never updates a Secret: the stored password can differ from the generated one.
+	argoUserCredentials, err := s.PlatformService.GetSecretData(gerrit.Namespace, argoUserSecretName)
 	if err != nil {
-		return fmt.Errorf("unable to generate SSH key pairs for Gerrit ArgoCD user: %w", err)
+		return fmt.Errorf("failed to get secret %s: %w", argoUserSecretName, err)
 	}
-
-	argoUserSshSecretName := fmt.Sprintf("%s-argocd%s", gerrit.Name, spec.SshKeyPostfix)
-
-	err = s.PlatformService.CreateSecret(
-		gerrit,
-		argoUserSshSecretName,
-		map[string][]byte{
-			secretKeyUsername: []byte(spec.GerritArgoUser),
-			rsaID:             privateKey,
-			rsaIDFile:         publicKey,
-		},
-		map[string]string{},
-	)
-	if err != nil {
-		return fmt.Errorf("unable to create secret for Gerrit ArgoCD user: %w", err)
-	}
-
-	ciUserSshKeyAnnotationKey := helpers.GenerateAnnotationKey(spec.EdpArgoUserSshKeySuffix)
-	s.setAnnotation(gerrit, ciUserSshKeyAnnotationKey, argoUserSshSecretName)
 
 	err = s.gerritClient.CreateUser(
 		spec.GerritArgoUser,
-		string(argoUserSecretData[password]),
+		string(argoUserCredentials[password]),
 		"argo cd user",
-		string(publicKey),
 	)
 	if err != nil {
 		return fmt.Errorf("unable to create ArgoCD user in Gerrit: %w", err)

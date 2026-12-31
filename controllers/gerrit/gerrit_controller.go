@@ -161,7 +161,7 @@ func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Reque
 
 	var finalRequeueAfterTimeout time.Duration
 
-	instance, dPatched, err := r.service.Configure(instance)
+	err = r.service.Configure(instance)
 	if err != nil {
 		log.Error(err, "Gerrit configuration has been failed.")
 
@@ -170,11 +170,6 @@ func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Reque
 		}
 
 		finalRequeueAfterTimeout = requeueTime60
-	}
-
-	if dPatched {
-		log.Info("Restarting deployment after configuration change")
-		return reconcile.Result{RequeueAfter: RequeueTime10}, nil
 	}
 
 	dIsReady, err = r.service.IsDeploymentReady(instance)
@@ -281,8 +276,8 @@ func (r ReconcileGerrit) updateAvailableStatus(ctx context.Context, instance *ge
 }
 
 // updateStatusWithRetry persists a status mutation, refreshing the object and
-// re-applying the mutation on resourceVersion conflicts: the reconcile loop
-// patches the deployment and the CR concurrently with watch-driven requeues.
+// re-applying the mutation on resourceVersion conflicts: the instance comes from
+// the cache and can be older than the stored one.
 func (r ReconcileGerrit) updateStatusWithRetry(ctx context.Context, instance *gerritApi.Gerrit, mutate func()) error {
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		mutate()

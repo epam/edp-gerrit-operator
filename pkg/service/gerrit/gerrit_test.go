@@ -2,10 +2,6 @@ package gerrit
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"os"
 	"strings"
@@ -31,50 +27,21 @@ import (
 )
 
 const (
-	name        = "name"
-	namespace   = "namespace"
-	key         = "key"
-	value       = "value"
-	oldK        = "old key"
-	oldV        = "old value"
-	sc          = "sc"
-	h           = "h"
-	port        = int32(80)
-	servicePort = int32(100)
+	name      = "name"
+	namespace = "namespace"
+	key       = "key"
+	value     = "value"
+	oldK      = "old key"
+	oldV      = "old value"
+	sc        = "sc"
+	h         = "h"
 )
-
-func GenPkey() ([]byte, error) {
-	pk, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, err
-	}
-
-	privateKeyBytes := x509.MarshalPKCS1PrivateKey(pk)
-	pkey := pem.EncodeToMemory(
-		&pem.Block{
-			Type:  "RSA PRIVATE KEY",
-			Bytes: privateKeyBytes,
-		},
-	)
-
-	return pkey, nil
-}
 
 func CreateGerritInstance() *gerritApi.Gerrit {
 	return &gerritApi.Gerrit{
 		ObjectMeta: metaV1.ObjectMeta{
 			Name:      name,
 			Namespace: namespace,
-		},
-	}
-}
-
-func CreateService(port int32) *coreV1Api.Service {
-	return &coreV1Api.Service{
-		Spec: coreV1Api.ServiceSpec{
-			Ports: []coreV1Api.ServicePort{
-				{Name: spec.SSHPortName, NodePort: port},
-			},
 		},
 	}
 }
@@ -126,45 +93,6 @@ func TestComponentService_IsDeploymentReady(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestComponentService_GetGerritSSHUrl(t *testing.T) {
-	str := "url"
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	CS := ComponentService{PlatformService: ps}
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return(str, "", nil)
-
-	_, err := CS.GetGerritSSHUrl(instance)
-	assert.NoError(t, err)
-
-	instance.Spec.SSHUrl = "url"
-	sshURL, err := CS.GetGerritSSHUrl(instance)
-
-	assert.NoError(t, err)
-	assert.Equal(t, sshURL, instance.Spec.SSHUrl)
-}
-
-func TestComponentService_GetGerritSSHUrlErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	errTest := errors.New("test")
-	ps := &pmock.PlatformService{}
-	CS := ComponentService{PlatformService: ps, runningInClusterFunc: func() bool {
-		return true
-	}}
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", errTest)
-
-	_, err := CS.GetGerritSSHUrl(instance)
-	assert.NoError(t, err)
-
-	CS = ComponentService{PlatformService: ps, runningInClusterFunc: func() bool {
-		return false
-	}}
-
-	_, err = CS.GetGerritSSHUrl(instance)
-	assert.Error(t, err)
-}
-
 func Test_setAnnotation_EmptyInstance(t *testing.T) {
 	inst := &gerritApi.Gerrit{}
 	CS := ComponentService{}
@@ -187,45 +115,6 @@ func Test_setAnnotation(t *testing.T) {
 	assert.Equal(t, map[string]string{key: value, oldK: oldV}, inst.Annotations)
 }
 
-func TestComponentService_GetServicePort(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	CS := ComponentService{PlatformService: ps}
-	service := CreateService(port)
-
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-
-	p, err := CS.GetServicePort(instance)
-	assert.NoError(t, err)
-	assert.Equal(t, port, p)
-}
-
-func TestComponentService_GetServicePortErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	CS := ComponentService{PlatformService: ps}
-	service := &coreV1Api.Service{}
-	errTest := errors.New("test")
-
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, errTest)
-
-	_, err := CS.GetServicePort(instance)
-	assert.Error(t, err)
-}
-
-func TestComponentService_GetServicePort_NoPorts(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	CS := ComponentService{PlatformService: ps}
-	service := &coreV1Api.Service{}
-
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-
-	p, err := CS.GetServicePort(instance)
-	assert.Error(t, err)
-	assert.Equal(t, int32(0), p)
-}
-
 func TestComponentService_Configure_CreateSecretErr(t *testing.T) {
 	instance := CreateGerritInstance()
 	ps := &pmock.PlatformService{}
@@ -237,152 +126,9 @@ func TestComponentService_Configure_CreateSecretErr(t *testing.T) {
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
 	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(errTest)
 
-	configure, b, err := CS.Configure(instance)
+	err := CS.Configure(instance)
 	assert.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
-	assert.Equal(t, instance, configure)
-	assert.False(t, b)
-}
-
-func TestComponentService_Configure_GetServicePortErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
-	ks := &runtime.Scheme{}
-	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	service := &coreV1Api.Service{}
-	errTest := errors.New("test")
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, errTest)
-
-	configure, b, err := CS.Configure(instance)
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
-	assert.Equal(t, instance, configure)
-	assert.False(t, b)
-}
-
-func TestComponentService_Configure_GetDeploymentSSHPortErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
-	ks := &runtime.Scheme{}
-	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	service := CreateService(port)
-	errTest := errors.New("test")
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetDeploymentSSHPort", instance).Return(port, errTest)
-
-	configure, b, err := CS.Configure(instance)
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
-	assert.Equal(t, instance, configure)
-	assert.False(t, b)
-}
-
-func TestComponentService_Configure_GetServiceErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
-	ks := &runtime.Scheme{}
-	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	service := CreateService(port)
-	errTest := errors.New("test")
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil).Once()
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, errTest)
-	ps.On("GetDeploymentSSHPort", instance).Return(port, nil)
-
-	configure, b, err := CS.Configure(instance)
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
-	assert.Equal(t, instance, configure)
-	assert.False(t, b)
-}
-
-func TestComponentService_Configure_UpdateServiceErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
-	ks := &runtime.Scheme{}
-	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	service := CreateService(port)
-	errTest := errors.New("test")
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetDeploymentSSHPort", instance).Return(port, nil)
-	ps.On("UpdateService", service, port).Return(errTest)
-
-	configure, b, err := CS.Configure(instance)
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
-	assert.Equal(t, instance, configure)
-	assert.False(t, b)
-}
-
-func TestComponentService_Configure_updateDeploymentConfigPortErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
-	ks := &runtime.Scheme{}
-	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	service := CreateService(servicePort)
-	newEnv := []coreV1Api.EnvVar{
-		{
-			Name:  spec.SSHListnerEnvName,
-			Value: fmt.Sprintf("*:%d", servicePort),
-		},
-	}
-	errTest := errors.New("test")
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetDeploymentSSHPort", instance).Return(port, nil)
-	ps.On("UpdateService", service, servicePort).Return(nil)
-	ps.On("PatchDeploymentEnv", instance, newEnv).Return(errTest)
-
-	configure, b, err := CS.Configure(instance)
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
-	assert.Equal(t, instance, configure)
-	assert.False(t, b)
-}
-
-func TestComponentService_Configure_updateDeploymentConfigPortTrue(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
-	ks := &runtime.Scheme{}
-	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	service := CreateService(servicePort)
-	newEnv := []coreV1Api.EnvVar{
-		{
-			Name:  spec.SSHListnerEnvName,
-			Value: fmt.Sprintf("*:%d", servicePort),
-		},
-	}
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetDeploymentSSHPort", instance).Return(port, nil)
-	ps.On("UpdateService", service, servicePort).Return(nil)
-	ps.On("PatchDeploymentEnv", instance, newEnv).Return(nil)
-
-	configure, b, err := CS.Configure(instance)
-	assert.NoError(t, err)
-	assert.Equal(t, instance, configure)
-	assert.True(t, b)
 }
 
 func TestComponentService_Configure_GetPodsErr(t *testing.T) {
@@ -391,7 +137,6 @@ func TestComponentService_Configure_GetPodsErr(t *testing.T) {
 	kc := fake.NewClientBuilder().Build()
 	ks := &runtime.Scheme{}
 	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	service := CreateService(port)
 	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
 	secretData := map[string][]byte{
 		"password": {'o'},
@@ -401,56 +146,13 @@ func TestComponentService_Configure_GetPodsErr(t *testing.T) {
 
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
 	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetDeploymentSSHPort", instance).Return(port, nil)
-	ps.On("UpdateService", service, port).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
 	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, errTest)
 
-	configure, b, err := CS.Configure(instance)
+	err := CS.Configure(instance)
 	assert.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
 	assert.Contains(t, err.Error(), "unable to determine Gerrit pod name")
-	assert.Equal(t, instance, configure)
-	assert.False(t, b)
-}
-
-func TestComponentService_Configure_createSSHKeyPairsAdminErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
-	ks := &runtime.Scheme{}
-	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	service := CreateService(port)
-	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
-	secretData := map[string][]byte{
-		"password":   {'o'},
-		"id_rsa":     {'a'},
-		"id_rsa.pub": {'k'},
-	}
-	podList := &coreV1Api.PodList{
-		Items: []coreV1Api.Pod{{
-			TypeMeta: metaV1.TypeMeta{},
-		}},
-	}
-
-	errTest := errors.New("test")
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetDeploymentSSHPort", instance).Return(port, nil)
-	ps.On("UpdateService", service, port).Return(nil)
-	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
-	ps.On("GetSecretData", instance.Namespace, instance.Name+"-admin").Return(secretData, errTest)
-	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, nil)
-
-	configure, b, err := CS.Configure(instance)
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, errTest)
-	assert.Contains(t, err.Error(), "failed to create Gerrit admin SSH keypair")
-	assert.Equal(t, instance, configure)
-	assert.False(t, b)
 }
 
 func TestComponentService_Configure_CheckCredentialsErr(t *testing.T) {
@@ -458,14 +160,11 @@ func TestComponentService_Configure_CheckCredentialsErr(t *testing.T) {
 	ps := &pmock.PlatformService{}
 	kc := fake.NewClientBuilder().Build()
 	ks := &runtime.Scheme{}
-	gc := gerrit.NewClient(nil, resty.New(), nil)
+	gc := gerrit.NewClient(nil, resty.New())
 	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks, gerritClient: &gc}
-	service := CreateService(port)
 	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
 	secretData := map[string][]byte{
-		"password":   {'o'},
-		"id_rsa":     {'a'},
-		"id_rsa.pub": {'k'},
+		"password": {'o'},
 	}
 	podList := &coreV1Api.PodList{
 		Items: []coreV1Api.Pod{{
@@ -475,18 +174,12 @@ func TestComponentService_Configure_CheckCredentialsErr(t *testing.T) {
 
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
 	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetDeploymentSSHPort", instance).Return(port, nil)
-	ps.On("UpdateService", service, port).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
-	ps.On("GetSecretData", instance.Namespace, instance.Name+"-admin").Return(secretData, nil)
 	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, nil)
 
-	configure, b, err := CS.Configure(instance)
+	err := CS.Configure(instance)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "Unable to verify Gerrit credentials")
-	assert.Equal(t, instance, configure)
-	assert.False(t, b)
 }
 
 func TestComponentService_GetRestClient(t *testing.T) {
@@ -506,32 +199,14 @@ func TestComponentService_GetRestClient(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestComponentService_GetRestClientNotNilResty(t *testing.T) {
-	instance := CreateGerritInstance()
-
-	gc := gerrit.NewClient(nil, resty.New(), nil)
-
-	ps := &pmock.PlatformService{}
-	CS := ComponentService{gerritClient: &gc, PlatformService: ps}
-
-	_, err := CS.GetRestClient(instance)
-	assert.NoError(t, err)
-}
-
 func TestComponentService_ExposeConfiguration_CreateUserErr(t *testing.T) {
 	instance := CreateGerritInstance()
 	ciUserSecretName := fmt.Sprintf("%v-%v", instance.Name, spec.GerritDefaultCiUserSecretPostfix)
-	ciUserSshSecretName := fmt.Sprintf("%s-ciuser%s", instance.Name, spec.SshKeyPostfix)
 	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
-
-	pkey, err := GenPkey()
-	require.NoError(t, err)
 
 	secretData := map[string][]byte{
 		"password": {'o'},
-		"id_rsa":   pkey,
 	}
-	service := CreateService(servicePort)
 	scheme := runtime.NewScheme()
 	scheme.AddKnownTypes(appsv1.SchemeGroupVersion, &gerritApi.Gerrit{})
 	k8sClient := fake.NewClientBuilder().WithStatusSubresource(&gerritApi.Gerrit{}).
@@ -544,13 +219,10 @@ func TestComponentService_ExposeConfiguration_CreateUserErr(t *testing.T) {
 
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return(h, sc, nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetSecret", instance.Namespace, instance.Name+"-admin").Return(secretData, nil)
 	ps.On("CreateSecret", instance, ciUserSecretName, mock.Anything, mock.Anything).Return(nil)
-	ps.On("CreateSecret", instance, ciUserSshSecretName, mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, ciUserSecretName).Return(secretData, nil)
 
-	_, err = CS.ExposeConfiguration(context.Background(), instance)
+	_, err := CS.ExposeConfiguration(context.Background(), instance)
 	assert.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "Failed to create ci user"))
 }
@@ -560,7 +232,6 @@ func TestComponentService_ExposeConfiguration_initRestClientErr(t *testing.T) {
 	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
 	secretData := map[string][]byte{
 		"password": {'o'},
-		"id_rsa":   {'a'},
 	}
 	errTest := errors.New("test")
 	ps := &pmock.PlatformService{}
@@ -573,41 +244,14 @@ func TestComponentService_ExposeConfiguration_initRestClientErr(t *testing.T) {
 	assert.True(t, strings.Contains(err.Error(), "Failed to init Gerrit REST client"))
 }
 
-func TestComponentService_ExposeConfiguration_initSSHClient(t *testing.T) {
-	instance := CreateGerritInstance()
-	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
-	secretData := map[string][]byte{
-		"password": {'o'},
-		"id_rsa":   {'a'},
-	}
-	service := CreateService(servicePort)
-
-	ps := &pmock.PlatformService{}
-	CS := ComponentService{PlatformService: ps, gerritClient: &gerrit.Client{}}
-
-	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return(h, sc, nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetSecret", instance.Namespace, instance.Name+"-admin").Return(secretData, nil)
-
-	_, err := CS.ExposeConfiguration(context.Background(), instance)
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), "Failed to init Gerrit SSH client"))
-}
-
 func TestComponentService_ExposeConfiguration_FirstCreateSecretErr(t *testing.T) {
 	instance := CreateGerritInstance()
 	ciUserSecretName := fmt.Sprintf("%v-%v", instance.Name, spec.GerritDefaultCiUserSecretPostfix)
 	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
 
-	pkey, err := GenPkey()
-	require.NoError(t, err)
-
 	secretData := map[string][]byte{
 		"password": {'o'},
-		"id_rsa":   pkey,
 	}
-	service := CreateService(servicePort)
 	errTest := errors.New("test")
 
 	ps := &pmock.PlatformService{}
@@ -615,11 +259,9 @@ func TestComponentService_ExposeConfiguration_FirstCreateSecretErr(t *testing.T)
 
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return(h, sc, nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetSecret", instance.Namespace, instance.Name+"-admin").Return(secretData, nil)
 	ps.On("CreateSecret", instance, ciUserSecretName, mock.Anything, mock.Anything).Return(errTest)
 
-	_, err = CS.ExposeConfiguration(context.Background(), instance)
+	_, err := CS.ExposeConfiguration(context.Background(), instance)
 	assert.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "Failed to create ci user Secret"))
 }
@@ -629,14 +271,9 @@ func TestComponentService_ExposeConfiguration_GetSecretErr(t *testing.T) {
 	ciUserSecretName := fmt.Sprintf("%v-%v", instance.Name, spec.GerritDefaultCiUserSecretPostfix)
 	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
 
-	pkey, err := GenPkey()
-	require.NoError(t, err)
-
 	secretData := map[string][]byte{
 		"password": {'o'},
-		"id_rsa":   pkey,
 	}
-	service := CreateService(servicePort)
 	errTest := errors.New("test")
 
 	ps := &pmock.PlatformService{}
@@ -644,46 +281,12 @@ func TestComponentService_ExposeConfiguration_GetSecretErr(t *testing.T) {
 
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return(h, sc, nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetSecret", instance.Namespace, instance.Name+"-admin").Return(secretData, nil)
 	ps.On("CreateSecret", instance, ciUserSecretName, mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, ciUserSecretName).Return(secretData, errTest)
 
-	_, err = CS.ExposeConfiguration(context.Background(), instance)
+	_, err := CS.ExposeConfiguration(context.Background(), instance)
 	assert.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "Failed to get Secret"))
-}
-
-func TestComponentService_ExposeConfiguration_CreateSecretErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ciUserSecretName := fmt.Sprintf("%v-%v", instance.Name, spec.GerritDefaultCiUserSecretPostfix)
-	ciUserSshSecretName := fmt.Sprintf("%s-ciuser%s", instance.Name, spec.SshKeyPostfix)
-	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
-
-	pkey, err := GenPkey()
-	require.NoError(t, err)
-
-	secretData := map[string][]byte{
-		"password": {'o'},
-		"id_rsa":   pkey,
-	}
-	service := CreateService(servicePort)
-	errTest := errors.New("test")
-
-	ps := &pmock.PlatformService{}
-	CS := ComponentService{PlatformService: ps, gerritClient: &gerrit.Client{}}
-
-	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return(h, sc, nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetSecret", instance.Namespace, instance.Name+"-admin").Return(secretData, nil)
-	ps.On("CreateSecret", instance, ciUserSecretName, mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetSecretData", instance.Namespace, ciUserSecretName).Return(secretData, nil)
-	ps.On("CreateSecret", instance, ciUserSshSecretName, mock.Anything, mock.Anything).Return(errTest)
-
-	_, err = CS.ExposeConfiguration(context.Background(), instance)
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), "Failed to create Secret with SSH key pairs for Gerrit"))
 }
 
 func TestComponentService_Configure_CreateGroups(t *testing.T) {
@@ -693,12 +296,9 @@ func TestComponentService_Configure_CreateGroups(t *testing.T) {
 	kc := fake.NewClientBuilder().Build()
 	ks := &runtime.Scheme{}
 	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks, gerritClient: &gerritClient}
-	service := CreateService(port)
 	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
 	secretData := map[string][]byte{
-		"password":   {'o'},
-		"id_rsa":     {'a'},
-		"id_rsa.pub": {'k'},
+		"password": {'o'},
 	}
 
 	podList := &coreV1Api.PodList{
@@ -709,30 +309,20 @@ func TestComponentService_Configure_CreateGroups(t *testing.T) {
 
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
 	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetService", instance.Namespace, instance.Name).Return(service, nil)
-	ps.On("GetDeploymentSSHPort", instance).Return(port, nil)
-	ps.On("UpdateService", service, port).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
-	ps.On("GetSecretData", instance.Namespace, instance.Name+"-admin").Return(secretData, nil)
 	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, nil)
-	ps.On("GetSecret", instance.Namespace, "name-admin").Return(map[string][]byte{}, nil)
 	ps.On("ExecInPod", instance.Namespace, "",
 		[]string{"/bin/sh", "-c", "chown -R gerrit2:gerrit2 /var/gerrit/review_site"}).
 		Return(nil, nil, nil)
 
-	var emptyByte []byte
-
-	statusOk := 404
-
 	gerritClient.On("InitNewRestClient", instance, ":///a/", "admin", "o").Return(nil)
 	gerritClient.On("CheckCredentials").Return(200, nil)
-	gerritClient.On("InitNewSshClient", "admin", emptyByte, "", int32(80)).Return(nil)
-	gerritClient.On("CheckGroup", mock.Anything).Return(&statusOk, nil)
+	gerritClient.On("GroupExists", mock.Anything).Return(false, nil)
 	gerritClient.On("CreateGroup", mock.Anything, mock.Anything, mock.Anything).Return(&gerrit.Group{}, nil)
 	gerritClient.On("InitAllProjects",
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
-	_, _, err := CS.Configure(instance)
+	err := CS.Configure(instance)
 	assert.NoError(t, err)
 
 	ps.AssertExpectations(t)
@@ -791,6 +381,8 @@ func TestComponentService_exposeArgoCDConfiguration(t *testing.T) {
 			name: "success expose argocd configuration",
 			PlatformService: func(t *testing.T) platform.PlatformService {
 				serviceMock := &pmock.PlatformService{}
+				serviceMock.On("GetSecretData", "test-ns", "test-name-argocd-password").
+					Return(map[string][]byte{password: []byte("stored-value")}, nil)
 				serviceMock.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 					Return(nil)
 
@@ -798,7 +390,7 @@ func TestComponentService_exposeArgoCDConfiguration(t *testing.T) {
 			},
 			gerritClient: func(t *testing.T) gerrit.ClientInterface {
 				clientMock := &gerritClientMocks.ClientInterface{}
-				clientMock.On("CreateUser", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				clientMock.On("CreateUser", "argocd", "stored-value", mock.Anything).
 					Return(nil)
 				clientMock.On("AddUserToGroups", mock.Anything, mock.Anything).
 					Return(nil)
@@ -825,30 +417,11 @@ func TestComponentService_exposeArgoCDConfiguration(t *testing.T) {
 			errContains: "failed to create secret",
 		},
 		{
-			name: "failed to create ssh secret",
-			PlatformService: func(t *testing.T) platform.PlatformService {
-				serviceMock := &pmock.PlatformService{}
-				serviceMock.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-					Once().
-					Return(nil).
-					On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-					Once().
-					Return(errors.New("failed to create ssh secret"))
-
-				return serviceMock
-			},
-			gerritClient: func(t *testing.T) gerrit.ClientInterface {
-				clientMock := &gerritClientMocks.ClientInterface{}
-
-				return clientMock
-			},
-			wantErr:     require.Error,
-			errContains: "failed to create ssh secret",
-		},
-		{
 			name: "failed to create user",
 			PlatformService: func(t *testing.T) platform.PlatformService {
 				serviceMock := &pmock.PlatformService{}
+				serviceMock.On("GetSecretData", "test-ns", "test-name-argocd-password").
+					Return(map[string][]byte{password: []byte("stored-value")}, nil)
 				serviceMock.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 					Return(nil)
 
@@ -856,7 +429,7 @@ func TestComponentService_exposeArgoCDConfiguration(t *testing.T) {
 			},
 			gerritClient: func(t *testing.T) gerrit.ClientInterface {
 				clientMock := &gerritClientMocks.ClientInterface{}
-				clientMock.On("CreateUser", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				clientMock.On("CreateUser", mock.Anything, mock.Anything, mock.Anything).
 					Return(errors.New("failed to create user"))
 
 				return clientMock
@@ -868,6 +441,8 @@ func TestComponentService_exposeArgoCDConfiguration(t *testing.T) {
 			name: "failed to add user to groups",
 			PlatformService: func(t *testing.T) platform.PlatformService {
 				serviceMock := &pmock.PlatformService{}
+				serviceMock.On("GetSecretData", "test-ns", "test-name-argocd-password").
+					Return(map[string][]byte{password: []byte("stored-value")}, nil)
 				serviceMock.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 					Return(nil)
 
@@ -875,7 +450,7 @@ func TestComponentService_exposeArgoCDConfiguration(t *testing.T) {
 			},
 			gerritClient: func(t *testing.T) gerrit.ClientInterface {
 				clientMock := &gerritClientMocks.ClientInterface{}
-				clientMock.On("CreateUser", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				clientMock.On("CreateUser", mock.Anything, mock.Anything, mock.Anything).
 					Return(nil)
 				clientMock.On("AddUserToGroups", mock.Anything, mock.Anything).
 					Return(errors.New("failed to add user to groups"))
