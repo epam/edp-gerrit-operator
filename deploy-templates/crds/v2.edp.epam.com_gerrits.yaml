@@ -43,29 +43,11 @@ spec:
                 description: BasePath gerrit http route base path.
                 type: string
               externalURL:
-                description: ExternalURL gerrit full external url for keycloak or
-                  other integrations
+                description: ExternalURL gerrit full external url.
                 type: string
-              keycloakSpec:
-                description: |-
-                  KeycloakSpec is deprecated: the operator no longer performs Keycloak integration.
-                  SSO is configured via the Helm chart (KeycloakClient CR and OAUTH_* env values).
-                  The field is kept for backward compatibility of existing Gerrit resources.
-                properties:
-                  enabled:
-                    type: boolean
-                  realm:
-                    type: string
-                  url:
-                    type: string
-                required:
-                - enabled
-                type: object
               restAPIUrl:
                 description: RestAPIUrl gerrit http full api url.
                 type: string
-            required:
-            - keycloakSpec
             type: object
           status:
             description: GerritStatus defines the observed state of Gerrit.

@@ -10,25 +10,15 @@ package com.epam.edp.gerrit {
     class Gerrit {
       -- metadata --
         String name
-      -- spec --
-        KeycloakSpec keycloakSpec
       -- status --
         Boolean available
         Date lastTimeUpdated
         String status
         String externalUrl
     }
-
-    Gerrit "1" --* "1" KeycloakSpec : internal structure
-    class KeycloakSpec {
-        Boolean enabled
-        String url
-        String realm
-    }
 }
 
 Gerrit -u-> JenkinsScript : creates (jenkins-plugin-config)
-Gerrit -u-> KeycloakClient : creates
 Gerrit .u.> GitServer : creates
 class LocalObjectReference {
     String name

@@ -942,15 +942,6 @@ GerritSpec defines the desired state of Gerrit.
         </tr>
     </thead>
     <tbody><tr>
-        <td><b><a href="#gerritspeckeycloakspec">keycloakSpec</a></b></td>
-        <td>object</td>
-        <td>
-          KeycloakSpec is deprecated: the operator no longer performs Keycloak integration.
-SSO is configured via the Helm chart (KeycloakClient CR and OAUTH_* env values).
-The field is kept for backward compatibility of existing Gerrit resources.<br/>
-        </td>
-        <td>true</td>
-      </tr><tr>
         <td><b>basePath</b></td>
         <td>string</td>
         <td>
@@ -961,7 +952,7 @@ The field is kept for backward compatibility of existing Gerrit resources.<br/>
         <td><b>externalURL</b></td>
         <td>string</td>
         <td>
-          ExternalURL gerrit full external url for keycloak or other integrations<br/>
+          ExternalURL gerrit full external url.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -969,49 +960,6 @@ The field is kept for backward compatibility of existing Gerrit resources.<br/>
         <td>string</td>
         <td>
           RestAPIUrl gerrit http full api url.<br/>
-        </td>
-        <td>false</td>
-      </tr></tbody>
-</table>
-
-
-### Gerrit.spec.keycloakSpec
-<sup><sup>[↩ Parent](#gerritspec)</sup></sup>
-
-
-
-KeycloakSpec is deprecated: the operator no longer performs Keycloak integration.
-SSO is configured via the Helm chart (KeycloakClient CR and OAUTH_* env values).
-The field is kept for backward compatibility of existing Gerrit resources.
-
-<table>
-    <thead>
-        <tr>
-            <th>Name</th>
-            <th>Type</th>
-            <th>Description</th>
-            <th>Required</th>
-        </tr>
-    </thead>
-    <tbody><tr>
-        <td><b>enabled</b></td>
-        <td>boolean</td>
-        <td>
-          <br/>
-        </td>
-        <td>true</td>
-      </tr><tr>
-        <td><b>realm</b></td>
-        <td>string</td>
-        <td>
-          <br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b>url</b></td>
-        <td>string</td>
-        <td>
-          <br/>
         </td>
         <td>false</td>
       </tr></tbody>

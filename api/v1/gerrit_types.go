@@ -11,29 +11,14 @@ import (
 
 // GerritSpec defines the desired state of Gerrit.
 type GerritSpec struct {
-	KeycloakSpec KeycloakSpec `json:"keycloakSpec"`
-
 	// RestAPIUrl gerrit http full api url.
 	RestAPIUrl string `json:"restAPIUrl,omitempty"`
 
 	// BasePath gerrit http route base path.
 	BasePath string `json:"basePath,omitempty"`
 
-	// ExternalURL gerrit full external url for keycloak or other integrations
+	// ExternalURL gerrit full external url.
 	ExternalURL string `json:"externalURL,omitempty"`
-}
-
-// KeycloakSpec is deprecated: the operator no longer performs Keycloak integration.
-// SSO is configured via the Helm chart (KeycloakClient CR and OAUTH_* env values).
-// The field is kept for backward compatibility of existing Gerrit resources.
-type KeycloakSpec struct {
-	Enabled bool `json:"enabled"`
-
-	// +optional
-	Url string `json:"url,omitempty"`
-
-	// +optional
-	Realm string `json:"realm,omitempty"`
 }
 
 // GerritStatus defines the observed state of Gerrit.
