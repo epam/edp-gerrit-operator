@@ -28,7 +28,7 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | gerrit.caCerts.enabled | bool | `false` | Flag for enabling additional CA certificates |
 | gerrit.caCerts.image | string | `"eclipse-temurin:21.0.13.1_2-jre-alpine-3.24"` | Change init CA certificates container image |
 | gerrit.caCerts.secret | string | `"secret-name"` | Name of the secret containing additional CA certificates |
-| gerrit.deploy | bool | `true` | Flag to enable/disable Gerrit deploy |
+| gerrit.deploy | bool | `true` | Flag to enable/disable Gerrit deploy. Before you delete the namespace or the release, delete the Gerrit resource: see [Uninstallation](https://github.com/epam/edp-gerrit-operator#uninstallation) |
 | gerrit.extraEnv | list | `[]` | Additional environment variables |
 | gerrit.image | string | `"epamedp/edp-gerrit"` | Define gerrit docker image name |
 | gerrit.imagePullPolicy | string | `"IfNotPresent"` | If defined, a imagePullPolicy applied for gerrit deployment |

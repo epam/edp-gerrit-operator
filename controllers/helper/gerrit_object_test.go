@@ -3,6 +3,7 @@ package helper
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
@@ -64,6 +65,7 @@ func TestReconcileGerritObject(t *testing.T) {
 		owners        []metaV1.OwnerReference
 		ownerName     string
 		noGerrit      bool
+		gerritDeleted bool
 		funcs         interceptor.Funcs
 		restClientErr error
 		funcErr       error
@@ -103,6 +105,17 @@ func TestReconcileGerritObject(t *testing.T) {
 			wantErr:  "no root gerrits found",
 		},
 		{
+			name:          "not in deletion, Gerrit resource is in deletion",
+			owners:        gerritOwner,
+			gerritDeleted: true,
+			wantErr:       `Gerrit resource "gerrit" is in deletion`,
+		},
+		{
+			name:          "not in deletion, no owner reference, Gerrit resource is in deletion",
+			gerritDeleted: true,
+			wantErr:       `Gerrit resource "gerrit" is in deletion`,
+		},
+		{
 			name:      "in deletion",
 			deleted:   true,
 			owners:    gerritOwner,
@@ -128,6 +141,26 @@ func TestReconcileGerritObject(t *testing.T) {
 			deleted:       true,
 			owners:        gerritOwner,
 			noGerrit:      true,
+			funcs:         failUpdate,
+			wantErr:       "unable to remove finalizer from instance: server error",
+			wantFinalizer: true,
+		},
+		{
+			name:          "in deletion, Gerrit resource is in deletion",
+			deleted:       true,
+			owners:        gerritOwner,
+			gerritDeleted: true,
+		},
+		{
+			name:          "in deletion, no owner reference, Gerrit resource is in deletion",
+			deleted:       true,
+			gerritDeleted: true,
+		},
+		{
+			name:          "in deletion, Gerrit resource is in deletion, the finalizer is not removed",
+			deleted:       true,
+			owners:        gerritOwner,
+			gerritDeleted: true,
 			funcs:         failUpdate,
 			wantErr:       "unable to remove finalizer from instance: server error",
 			wantFinalizer: true,
@@ -201,7 +234,14 @@ func TestReconcileGerritObject(t *testing.T) {
 			}
 
 			if !tt.noGerrit {
-				builder.WithObjects(&gerritApi.Gerrit{ObjectMeta: metaV1.ObjectMeta{Namespace: testNamespace, Name: testGerrit}})
+				gerrit := &gerritApi.Gerrit{ObjectMeta: metaV1.ObjectMeta{Namespace: testNamespace, Name: testGerrit}}
+
+				if tt.gerritDeleted {
+					gerrit.Finalizers = []string{metaV1.FinalizerDeleteDependents}
+					gerrit.DeletionTimestamp = &metaV1.Time{Time: time.Now()}
+				}
+
+				builder.WithObjects(gerrit)
 			}
 
 			cl := builder.WithObjects(stored).Build()
@@ -253,6 +293,10 @@ func TestReconcileGerritObject(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantCalls, calls)
+
+			if tt.gerritDeleted {
+				service.AssertNotCalled(t, "GetRestClient", mock.Anything)
+			}
 
 			var got gerritApi.GerritProject
 
