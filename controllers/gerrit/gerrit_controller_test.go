@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	appsV1 "k8s.io/api/apps/v1"
+	coreV1Api "k8s.io/api/core/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -605,6 +606,7 @@ func TestNewReconcileGerrit_UnknownPlatformErr(t *testing.T) {
 
 func TestReconcileGerrit_SetupWithManager(t *testing.T) {
 	s := runtime.NewScheme()
+	require.NoError(t, coreV1Api.AddToScheme(s))
 	require.NoError(t, gerritApi.AddToScheme(s))
 
 	mgr, err := ctrl.NewManager(&rest.Config{Host: "http://127.0.0.1:1"}, ctrl.Options{

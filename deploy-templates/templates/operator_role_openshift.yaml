@@ -54,6 +54,16 @@ rules:
   verbs:
     - '*'
 - apiGroups:
+    - ''
+  attributeRestrictions: null
+  resources:
+    - secrets
+  verbs:
+    - create
+    - get
+    - list
+    - watch
+- apiGroups:
     - coordination.k8s.io
   attributeRestrictions: null
   resources:

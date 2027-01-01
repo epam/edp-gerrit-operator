@@ -39,7 +39,7 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | gerrit.ingress.pathType | string | `""` | pathType of the Ingress path: Prefix, Exact or ImplementationSpecific. Empty: ImplementationSpecific with gerrit.basePath, Prefix without it. With gerrit.basePath the path is a regular expression, which ingress-nginx refuses with Prefix and Exact by default |
 | gerrit.ingress.tls | list | `[]` | TLS of the Ingress. Helm template expressions in it are evaluated |
 | gerrit.javaOptions | string | `""` | Values to add to JAVA_OPTIONS |
-| gerrit.name | string | `"gerrit"` | Gerrit name |
+| gerrit.name | string | `"gerrit"` | Gerrit name. The operator makes the password Secret of the CI user, `<name>-ciuser-password`, and the GitServer Secret, `ci-gerrit`. A change of the password Secret does not change the token in the GitServer Secret or the password in Gerrit. A deleted password Secret comes back with a new password that Gerrit does not accept: write the old password into it |
 | gerrit.nodeSelector | object | `{}` |  |
 | gerrit.port | string | `"8080"` | HTTP port |
 | gerrit.resources.limits.memory | string | `"2Gi"` |  |
