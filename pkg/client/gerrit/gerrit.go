@@ -28,7 +28,7 @@ const (
 	// passwordTokenID is the ID of the authentication token that holds the password of an account.
 	passwordTokenID = "default"
 
-	replacePasswordTimeout = 30 * time.Second
+	requestTimeout = 60 * time.Second
 )
 
 var log = ctrl.Log.WithName("client_gerrit")
@@ -68,7 +68,7 @@ func (gc *Client) InitNewRestClient(instance *gerritApi.Gerrit, url, user, passw
 }
 
 func newRestyClient(url, user, password string) *resty.Client {
-	return resty.New().SetHostURL(url).SetBasicAuth(user, password).SetDisableWarn(true)
+	return resty.New().SetHostURL(url).SetBasicAuth(user, password).SetDisableWarn(true).SetTimeout(requestTimeout)
 }
 
 // CheckCredentials checks whether provided creds are correct.
@@ -143,7 +143,7 @@ func (*Client) ReplacePassword(url, username, currentPassword, newPassword strin
 		return errors.Errorf("the new password of user %s is empty", username)
 	}
 
-	cl := NewClient(nil, newRestyClient(url, username, currentPassword).SetTimeout(replacePasswordTimeout))
+	cl := NewClient(nil, newRestyClient(url, username, currentPassword))
 
 	status, err := cl.CheckCredentials()
 	if err != nil {
@@ -286,7 +286,7 @@ func (gc *Client) InitAllProjects(instance *gerritApi.Gerrit, k8sService platfor
 
 	gerritConfig, err := os.ReadFile(filepath.FromSlash(fmt.Sprintf("%v/../gerrit.config", gerritScriptsPath)))
 	if err != nil {
-		return errors.Wrapf(err, "Failed to read init-all-projects.sh script")
+		return errors.Wrapf(err, "Failed to read gerrit.config")
 	}
 
 	// The order is the order of the script arguments.

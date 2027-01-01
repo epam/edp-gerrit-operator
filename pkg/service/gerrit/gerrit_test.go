@@ -311,9 +311,7 @@ func TestComponentService_Configure_CreateGroups(t *testing.T) {
 	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
 	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, nil)
-	ps.On("ExecInPod", instance.Namespace, "",
-		[]string{"/bin/sh", "-c", "chown -R gerrit2:gerrit2 /var/gerrit/review_site"}).
-		Return(nil, nil, nil)
+	onPodCommand(ps, findWrongOwner).Return(strings.NewReader(""), nil, nil)
 
 	gerritClient.On("InitNewRestClient", instance, ":///a/", "admin", "o").Return(nil)
 	gerritClient.On("CheckCredentials").Return(200, nil)

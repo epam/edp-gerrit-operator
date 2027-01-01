@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -102,7 +103,7 @@ func newReconcileEnv(t *testing.T, server *restGerrit, secrets ...*coreV1Api.Sec
 
 	ps, clientset, scheme := newSecretStore(t, secrets...)
 	ps.On("GetPods", namespace, mock.Anything).Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, 1)}, nil)
-	ps.On("ExecInPod", namespace, mock.Anything, mock.Anything).Return(nil, nil, nil)
+	ps.On("ExecInPod", namespace, mock.Anything, mock.Anything).Return(strings.NewReader(""), nil, nil)
 
 	return &reconcileEnv{
 		service: ComponentService{

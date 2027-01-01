@@ -31,7 +31,7 @@ func newBootstrapEnv(t *testing.T, storedStatus int) (ComponentService, *gerritC
 	ps.On("GetSecretData", mock.Anything, mock.Anything).
 		Return(map[string][]byte{password: []byte(testStoredPassword)}, nil)
 	ps.On("GetPods", mock.Anything, mock.Anything).Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, 1)}, nil)
-	ps.On("ExecInPod", mock.Anything, mock.Anything, mock.Anything).Return(nil, nil, nil)
+	ps.On("ExecInPod", mock.Anything, mock.Anything, mock.Anything).Return(strings.NewReader(""), nil, nil)
 
 	gc := &gerritClientMocks.ClientInterface{}
 	gc.On("InitNewRestClient", mock.Anything, testRestURL, "admin", testStoredPassword).Return(nil)

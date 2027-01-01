@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"strings"
 
 	"github.com/pkg/errors"
 	coreV1Api "k8s.io/api/core/v1"
@@ -29,6 +30,8 @@ import (
 
 const (
 	nameKey = "name"
+
+	maxErrorOutput = 4096
 )
 
 var log = ctrl.Log.WithName("platform")
@@ -143,7 +146,7 @@ func (s *K8SService) GetPods(namespace string, filter *metaV1.ListOptions) (*cor
 	return podList, nil
 }
 
-// ExecInPod executes command in pod.
+// ExecInPod executes command in pod. The error of a command that fails has the error output of the command.
 func (s *K8SService) ExecInPod(namespace, podName string, command []string) (stdout, stderr io.Reader, err error) {
 	ctx := context.Background()
 
@@ -186,13 +189,30 @@ func (s *K8SService) ExecInPod(namespace, podName string, command []string) (std
 		Tty:    false,
 	})
 	if err != nil {
-		return nil, stderrBuffer, fmt.Errorf("failed to execute shell-style stream: %w", err)
+		err = fmt.Errorf("failed to execute shell-style stream: %w", err)
+
+		if output := errorOutput(stderrBuffer.Bytes()); output != "" {
+			err = fmt.Errorf("%w: %s", err, output)
+		}
+
+		return nil, stderrBuffer, err
 	}
 
 	stdout = stdoutBuffer
 	stderr = stderrBuffer
 
 	return
+}
+
+// errorOutput returns the end of stderr that fits into an error text.
+// A recursive command can write one line for each file.
+func errorOutput(stderr []byte) string {
+	stderr = bytes.TrimSpace(stderr)
+	if len(stderr) > maxErrorOutput {
+		stderr = stderr[len(stderr)-maxErrorOutput:]
+	}
+
+	return strings.ToValidUTF8(string(stderr), "")
 }
 
 // CreateSecret creates a new Secret Resource for a Gerrit EDP Component.
