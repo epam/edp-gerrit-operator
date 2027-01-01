@@ -13,7 +13,7 @@ metadata:
   {{- end }}
 spec:
     host: {{if .Values.gerrit.basePath}}{{.Values.global.dnsWildCard}}{{else}}gerrit-{{ .Release.Namespace }}.{{.Values.global.dnsWildCard}}{{end}}
-    path: {{if .Values.gerrit.basePath}}/{{.Values.gerrit.basePath}}(/|$)(.*){{else}}/{{end}}
+    path: /{{.Values.gerrit.basePath}}
     port:
         targetPort: {{.Values.gerrit.port}}
     tls:

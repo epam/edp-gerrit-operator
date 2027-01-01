@@ -23,7 +23,7 @@ spec:
       http:
         paths:
           - path: {{if .Values.gerrit.basePath}}/{{.Values.gerrit.basePath}}(/|$)(.*){{else}}/{{end}}
-            pathType: {{ .Values.gerrit.ingress.pathType }}
+            pathType: {{ .Values.gerrit.ingress.pathType | default (ternary "Prefix" "ImplementationSpecific" (empty .Values.gerrit.basePath)) }}
             backend:
               service:
                 name: {{ .Values.gerrit.name }}
