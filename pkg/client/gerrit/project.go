@@ -3,7 +3,6 @@ package gerrit
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 
 	"github.com/gosimple/slug"
 	"github.com/pkg/errors"
@@ -39,9 +38,26 @@ type WebLink struct {
 	Target   string `json:"target"`
 }
 
+// Gerrit refuses a create call whose branches or owners are not lists.
+type projectInput struct {
+	*Project
+	Branches []string `json:"branches,omitempty"`
+	Owners   []string `json:"owners,omitempty"`
+}
+
 func (gc *Client) CreateProject(prj *Project) error {
-	rsp, err := gc.resty.R().SetBody(prj).SetHeader(contentType, applicationJson).
-		Put(fmt.Sprintf("/projects/%s", url.QueryEscape(prj.Name)))
+	input := projectInput{Project: prj}
+
+	if prj.Branches != "" {
+		input.Branches = []string{prj.Branches}
+	}
+
+	if prj.Owners != "" {
+		input.Owners = []string{prj.Owners}
+	}
+
+	rsp, err := gc.resty.R().SetBody(input).SetHeader(contentType, applicationJson).
+		Put(fmt.Sprintf("/projects/%s", escapeName(prj.Name)))
 
 	return parseRestyResponse(rsp, err)
 }
@@ -49,7 +65,7 @@ func (gc *Client) CreateProject(prj *Project) error {
 func (gc *Client) GetProject(name string) (*Project, error) {
 	rsp, err := gc.resty.R().
 		SetHeader(acceptHeader, applicationJson).
-		Get(fmt.Sprintf("/projects/%s", url.QueryEscape(name)))
+		Get(fmt.Sprintf("/projects/%s", escapeName(name)))
 	if err != nil {
 		return nil, errors.Wrapf(err, "Unable to get Gerrit project")
 	}
@@ -75,7 +91,7 @@ func (gc *Client) UpdateProject(prj *Project) error {
 		SetBody(map[string]string{
 			"description":    prj.Description,
 			"commit_message": "Update the project description",
-		}).Put(fmt.Sprintf("/projects/%s/description", url.QueryEscape(prj.Name)))
+		}).Put(fmt.Sprintf("/projects/%s/description", escapeName(prj.Name)))
 
 	err = parseRestyResponse(rsp, err)
 	if err != nil {
@@ -86,7 +102,7 @@ func (gc *Client) UpdateProject(prj *Project) error {
 		SetBody(map[string]string{
 			"parent":         prj.Parent,
 			"commit_message": "Update the project parent",
-		}).Put(fmt.Sprintf("/projects/%s/parent", url.QueryEscape(prj.Name)))
+		}).Put(fmt.Sprintf("/projects/%s/parent", escapeName(prj.Name)))
 
 	return parseRestyResponse(rsp, err)
 }
@@ -97,7 +113,7 @@ func (gc *Client) DeleteProject(name string) error {
 		SetBody(map[string]bool{
 			"force":    false,
 			"preserve": false,
-		}).Post(fmt.Sprintf("/projects/%s/delete-project~delete", url.QueryEscape(name)))
+		}).Post(fmt.Sprintf("/projects/%s/delete-project~delete", escapeName(name)))
 
 	deleteErr := parseRestyResponse(rsp, err)
 	if !IsErrDoesNotExist(deleteErr) {
@@ -149,7 +165,7 @@ func (gc *Client) ListProjects(_type string) ([]Project, error) {
 
 func (gc *Client) ListProjectBranches(projectName string) ([]Branch, error) {
 	rsp, err := gc.resty.R().SetHeader(acceptHeader, applicationJson).
-		Get(fmt.Sprintf("/projects/%s/branches/", url.QueryEscape(projectName)))
+		Get(fmt.Sprintf("/projects/%s/branches/", escapeName(projectName)))
 	if err != nil {
 		return nil, errors.Wrapf(err, "Unable to get Gerrit project branches")
 	}

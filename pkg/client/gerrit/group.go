@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+	"gopkg.in/resty.v1"
 )
 
 const (
@@ -63,17 +64,22 @@ func (m *GroupMember) matches(accountID string) bool {
 	})
 }
 
-// DeleteUserFromGroup returns DoesNotExistError only when the group does not exist or the account is not its member.
+// DeleteUserFromGroup returns DoesNotExistError only when the group does not exist or is not internal,
+// or when the account is not its member.
 func (gc *Client) DeleteUserFromGroup(groupName, username string) error {
 	resp, err := gc.resty.R().
 		SetHeader(acceptHeader, applicationJson).
-		Delete(fmt.Sprintf("groups/%s/members/%s", groupName, username))
+		Delete(fmt.Sprintf("groups/%s/members/%s", escapeName(groupName), escapeName(username)))
 	if err != nil {
 		return errors.Wrapf(err, "Unable to get Gerrit groups")
 	}
 
 	if resp.StatusCode() == http.StatusNotFound {
 		return gc.checkMemberIsGone(groupName, username)
+	}
+
+	if resp.StatusCode() == http.StatusMethodNotAllowed && gc.isExternalGroup(groupName) {
+		return DoesNotExistError(fmt.Sprintf("group %s is not an internal group of Gerrit", groupName))
 	}
 
 	if resp.StatusCode() != http.StatusNoContent {
@@ -83,12 +89,23 @@ func (gc *Client) DeleteUserFromGroup(groupName, username string) error {
 	return nil
 }
 
+// Gerrit answers 405 to each member call for a group that is not internal. A proxy can refuse only the delete.
+func (gc *Client) isExternalGroup(groupName string) bool {
+	resp, err := gc.listMembers(groupName)
+
+	return err == nil && resp.StatusCode() == http.StatusMethodNotAllowed
+}
+
+func (gc *Client) listMembers(groupName string) (*resty.Response, error) {
+	return gc.resty.R().
+		SetHeader(acceptHeader, applicationJson).
+		Get(fmt.Sprintf("groups/%s/members/", escapeName(groupName)))
+}
+
 // checkMemberIsGone is for a 404 to the delete of a member. Gerrit gives this answer also when it does not resolve
 // the account: it finds an inactive account only by its number, and no account by an ambiguous name.
 func (gc *Client) checkMemberIsGone(groupName, accountID string) error {
-	resp, err := gc.resty.R().
-		SetHeader(acceptHeader, applicationJson).
-		Get(fmt.Sprintf("groups/%s/members/", groupName))
+	resp, err := gc.listMembers(groupName)
 	if err := parseRestyResponse(resp, err); err != nil {
 		return errors.Wrapf(err, "unable to get members of group %s", groupName)
 	}
@@ -108,9 +125,24 @@ func (gc *Client) checkMemberIsGone(groupName, accountID string) error {
 	return DoesNotExistError(fmt.Sprintf("account %s is not a member of group %s", accountID, groupName))
 }
 
-func (gc *Client) AddUserToGroup(groupName, username string) error {
-	resp, err := gc.resty.R().Put(fmt.Sprintf("groups/%s/members/%s", groupName, username))
-	return parseRestyResponse(resp, err)
+func (gc *Client) AddUserToGroup(groupName, username string) (int, error) {
+	resp, err := gc.resty.R().
+		SetHeader(acceptHeader, applicationJson).
+		Put(fmt.Sprintf("groups/%s/members/%s", escapeName(groupName), escapeName(username)))
+	if err := parseRestyResponse(resp, err); err != nil {
+		return 0, err
+	}
+
+	var member GroupMember
+	if err := decodeGerritResponse(resp.String(), &member); err != nil {
+		return 0, errors.Wrapf(err, "unable to read the member %s of group %s", username, groupName)
+	}
+
+	if member.AccountID == 0 {
+		return 0, errors.Errorf("Gerrit gave no account number for the member %s of group %s", username, groupName)
+	}
+
+	return member.AccountID, nil
 }
 
 func (gc *Client) UpdateGroup(groupID, description string, visibleToAll bool) error {
@@ -120,7 +152,7 @@ func (gc *Client) UpdateGroup(groupID, description string, visibleToAll bool) er
 		SetBody(map[string]interface{}{
 			"description": description,
 		}).
-		Put(fmt.Sprintf("groups/%s/description", groupID))
+		Put(fmt.Sprintf("groups/%s/description", escapeName(groupID)))
 	if err != nil {
 		return errors.Wrap(err, "unable to update group")
 	}
@@ -135,7 +167,7 @@ func (gc *Client) UpdateGroup(groupID, description string, visibleToAll bool) er
 		SetBody(map[string]interface{}{
 			"visible_to_all": visibleToAll,
 		}).
-		Put(fmt.Sprintf("groups/%s/options", groupID))
+		Put(fmt.Sprintf("groups/%s/options", escapeName(groupID)))
 
 	if err != nil {
 		return errors.Wrap(err, "unable to update group")
@@ -157,7 +189,7 @@ func (gc *Client) CreateGroup(name, description string, visibleToAll bool) (*Gro
 			"name":           name,
 			"visible_to_all": visibleToAll,
 		}).
-		Put(fmt.Sprintf("groups/%s", name))
+		Put(fmt.Sprintf("groups/%s", escapeName(name)))
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to create group")
 	}

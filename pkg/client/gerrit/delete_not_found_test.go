@@ -111,6 +111,46 @@ func TestClient_DeleteProject_NotFoundButProjectIsNotGone(t *testing.T) {
 	}
 }
 
+func TestClient_DeleteUserFromGroup_MethodNotAllowed(t *testing.T) {
+	tests := []struct {
+		name         string
+		members      answer
+		wantNotFound bool
+		wantErr      string
+	}{
+		{
+			name:         "group is not internal",
+			members:      answer{status: http.StatusMethodNotAllowed},
+			wantNotFound: true,
+			wantErr:      "group devs is not an internal group",
+		},
+		{
+			name:    "proxy refuses the delete",
+			members: answer{status: http.StatusOK, body: ")]}'\n[]"},
+			wantErr: "wrong response code: 405",
+		},
+		{
+			name:    "members cannot be read",
+			members: answer{status: http.StatusServiceUnavailable},
+			wantErr: "wrong response code: 405",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := newFakeGerrit(t, map[string]answer{
+				deleteMemberCall: {status: http.StatusMethodNotAllowed},
+				listMembersCall:  tt.members,
+			})
+
+			err := server.client().DeleteUserFromGroup("devs", "john")
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.Equal(t, tt.wantNotFound, IsErrDoesNotExist(err), "error: %v", err)
+			assert.Equal(t, []string{deleteMemberCall, listMembersCall}, server.calls)
+		})
+	}
+}
+
 // Gerrit answers 404 also for a member that it does not resolve, for example an inactive account.
 func TestClient_DeleteUserFromGroup_NotFound(t *testing.T) {
 	t.Parallel()

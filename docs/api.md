@@ -135,6 +135,16 @@ GerritGroupMemberStatus defines the observed state of GerritGroupMember.
         </tr>
     </thead>
     <tbody><tr>
+        <td><b>accountNumber</b></td>
+        <td>integer</td>
+        <td>
+          AccountNumber is the number of the account that the operator added to the group.
+A delete of the resource removes the account with this number from the group.<br/>
+          <br/>
+            <i>Format</i>: int64<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>failureCount</b></td>
         <td>integer</td>
         <td>

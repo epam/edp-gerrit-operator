@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -114,33 +115,42 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 }
 
 func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.GerritGroupMember) error {
-	cl, err := helper.GetGerritClient(ctx, r.client, instance, instance.Spec.OwnerName, r.service)
+	return helper.ReconcileGerritObject(ctx, r.client, r.service, &helper.GerritObject{
+		Instance:      instance,
+		OwnerName:     instance.Spec.OwnerName,
+		FinalizerName: finalizerName,
+		Apply:         func(cl gerritClient.ClientInterface) error { return r.addMember(ctx, cl, instance) },
+		Delete:        func(cl gerritClient.ClientInterface) error { return deleteMember(cl, instance) },
+	})
+}
+
+func (r *Reconcile) addMember(ctx context.Context, cl gerritClient.ClientInterface, instance *gerritApi.GerritGroupMember) error {
+	accountNumber, err := cl.AddUserToGroup(instance.Spec.GroupID, instance.Spec.AccountID)
 	if err != nil {
-		return errors.Wrap(err, "unable to init gerrit client")
+		return errors.Wrap(err, "unable to add user to group")
 	}
 
-	if instance.GetDeletionTimestamp().IsZero() {
-		if err := cl.AddUserToGroup(instance.Spec.GroupID, instance.Spec.AccountID); err != nil {
-			return errors.Wrap(err, "unable to add user to group")
-		}
+	if instance.Status.AccountNumber == int64(accountNumber) {
+		return nil
 	}
 
-	if err := helper.TryToDelete(ctx, r.client, instance, finalizerName, r.makeDeletionFunc(cl, instance)); err != nil {
-		return errors.Wrap(err, "unable to delete CR")
+	instance.Status.AccountNumber = int64(accountNumber)
+
+	// ReconcileInstance only logs a failed write of the status. A delete with an outdated number removes another account.
+	if err := helper.UpdateStatus(ctx, r.client, instance); err != nil {
+		return errors.Wrap(err, "unable to store the account number")
 	}
 
 	return nil
 }
 
-func (*Reconcile) makeDeletionFunc(cl gerritClient.ClientInterface, instance *gerritApi.GerritGroupMember) func() error {
-	return func() error {
-		err := cl.DeleteUserFromGroup(instance.Spec.GroupID, instance.Spec.AccountID)
-		if err != nil && !gerritClient.IsErrDoesNotExist(err) {
-			return errors.Wrap(err, "unable to delete user from group")
-		}
-
-		return nil
+func deleteMember(cl gerritClient.ClientInterface, instance *gerritApi.GerritGroupMember) error {
+	account := instance.Spec.AccountID
+	if instance.Status.AccountNumber != 0 {
+		account = strconv.FormatInt(instance.Status.AccountNumber, 10)
 	}
+
+	return errors.Wrap(cl.DeleteUserFromGroup(instance.Spec.GroupID, account), "unable to delete user from group")
 }
 
 func getSyncInterval(envVarName string) (time.Duration, bool) {

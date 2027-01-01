@@ -7,6 +7,7 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -71,6 +72,11 @@ func newRestyClient(url, user, password string) *resty.Client {
 	return resty.New().SetHostURL(url).SetBasicAuth(user, password).SetDisableWarn(true).SetTimeout(requestTimeout)
 }
 
+// Gerrit decodes a raw plus sign in a path as a space.
+func escapeName(name string) string {
+	return strings.ReplaceAll(neturl.QueryEscape(name), "+", "%20")
+}
+
 // CheckCredentials checks whether provided creds are correct.
 func (gc *Client) CheckCredentials() (int, error) {
 	resp, err := gc.resty.R().
@@ -98,7 +104,7 @@ func (gc *Client) GroupExists(groupName string) (bool, error) {
 func (gc *Client) GetUser(username string) (*int, error) {
 	resp, err := gc.resty.R().
 		SetHeader(acceptHeader, applicationJson).
-		Get(fmt.Sprintf("accounts/%v", username))
+		Get("accounts/" + escapeName(username))
 	if err != nil {
 		return nil, errors.Wrapf(err, "Unable to get Gerrit user")
 	}
@@ -215,7 +221,7 @@ func (gc *Client) CreateUser(username, password, fullName string) error {
 			"name":   fullName,
 			"tokens": []map[string]string{passwordToken(password)},
 		}).
-		Put("accounts/" + neturl.PathEscape(username))
+		Put("accounts/" + escapeName(username))
 
 	return errors.Wrapf(checkCreated(resp, err), "Creating %v user failed", username)
 }
@@ -232,7 +238,7 @@ func (gc *Client) AddUserToGroups(userName string, groupNames []string) error {
 			continue
 		}
 
-		if err = gc.AddUserToGroup(group, userName); err != nil {
+		if _, err = gc.AddUserToGroup(group, userName); err != nil {
 			return errors.Wrapf(err, "Failed to add user %v to group %v", userName, group)
 		}
 	}
@@ -244,7 +250,7 @@ func (gc *Client) AddUserToGroups(userName string, groupNames []string) error {
 func (gc *Client) getGroupUuid(groupName string) (string, error) {
 	resp, err := gc.resty.R().
 		SetHeader(acceptHeader, applicationJson).
-		Get("groups/" + neturl.PathEscape(groupName))
+		Get("groups/" + escapeName(groupName))
 	if err != nil {
 		return "", errors.Wrapf(err, "failed to get Gerrit group %s", groupName)
 	}

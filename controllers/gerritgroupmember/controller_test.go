@@ -65,8 +65,8 @@ func TestReconcile_Reconcile(t *testing.T) {
 	clientMock := gerritClientMocks.ClientInterface{}
 
 	serviceMock.On("GetRestClient", &g).Return(&clientMock, nil)
-	clientMock.On("AddUserToGroup", groupMember.Spec.GroupID, groupMember.Spec.AccountID).Return(nil)
-	clientMock.On("DeleteUserFromGroup", groupMember.Spec.GroupID, groupMember.Spec.AccountID).Return(nil)
+	clientMock.On("AddUserToGroup", groupMember.Spec.GroupID, groupMember.Spec.AccountID).Return(1000096, nil)
+	clientMock.On("DeleteUserFromGroup", groupMember.Spec.GroupID, "1000096").Return(nil)
 
 	rcn := Reconcile{
 		client:  client,
@@ -225,7 +225,7 @@ func TestReconcile_ReconcileFailure2(t *testing.T) {
 			clientMock := gerritClientMocks.ClientInterface{}
 
 			serviceMock.On("GetRestClient", &g).Return(&clientMock, nil)
-			clientMock.On("AddUserToGroup", groupMember.Spec.GroupID, groupMember.Spec.AccountID).Return(errors.New("AddUserToGroup fatal"))
+			clientMock.On("AddUserToGroup", groupMember.Spec.GroupID, groupMember.Spec.AccountID).Return(0, errors.New("AddUserToGroup fatal"))
 
 			rcn := Reconcile{
 				client:  client,
