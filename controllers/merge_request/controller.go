@@ -50,6 +50,7 @@ type Reconcile struct {
 
 type GitClient interface {
 	Clone(projectName string) (projectPath string, err error)
+	RemoveClone(projectName string) error
 	Merge(projectName, sourceBranch, targetBranch string, options ...string) error
 	Push(projectName string, remote string, refSpecs ...string) (pushOutput string, retErr error)
 	GenerateChangeID() (string, error)
@@ -180,7 +181,7 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 		result.RequeueAfter = time.Second * helper.DefaultRequeueTime
 
 		// The controller does not watch the ConfigMap and the project. A change of the spec starts a reconcile at once.
-		if errors.Is(err, git.ErrFilePathRefused) {
+		if errors.Is(err, git.ErrRefused) || errors.Is(err, git.ErrNothingToCommit) {
 			result.RequeueAfter = helper.MaxTimeOut
 		}
 
@@ -242,6 +243,10 @@ func (r *Reconcile) tryReconcile(ctx context.Context, instance *gerritApi.Gerrit
 func (r *Reconcile) createChange(ctx context.Context,
 	instance *gerritApi.GerritMergeRequest,
 ) (status *gerritApi.GerritMergeRequestStatus, retErr error) {
+	if err := checkGitArguments(instance); err != nil {
+		return nil, err
+	}
+
 	// init git client
 	gitClient, err := r.getGitClient(ctx, instance, r.gitWorkDir)
 	if err != nil {
@@ -249,14 +254,13 @@ func (r *Reconcile) createChange(ctx context.Context,
 	}
 
 	// clone project
-	projectPath, err := gitClient.Clone(instance.Spec.ProjectName)
-	if err != nil {
+	if _, err := gitClient.Clone(instance.Spec.ProjectName); err != nil {
 		return nil, errors.Wrap(err, "unable to clone repo")
 	}
 
 	// clear cloned project
 	defer func() {
-		if remErr := os.RemoveAll(projectPath); remErr != nil {
+		if remErr := gitClient.RemoveClone(instance.Spec.ProjectName); remErr != nil {
 			retErr = remErr
 		}
 	}()
@@ -293,6 +297,18 @@ func (r *Reconcile) createChange(ctx context.Context,
 		ChangeURL: extractMrURL(pushMessage),
 		Value:     StatusNew,
 	}, nil
+}
+
+func checkGitArguments(instance *gerritApi.GerritMergeRequest) error {
+	if err := git.CheckTargetBranch(instance.TargetBranch()); err != nil {
+		return err
+	}
+
+	if instance.Spec.SourceBranch == "" {
+		return nil
+	}
+
+	return git.CheckMergeArguments(instance.Spec.AdditionalArguments)
 }
 
 func (r *Reconcile) commitFiles(ctx context.Context, instance *gerritApi.GerritMergeRequest, gitClient GitClient, changeID string) error {
@@ -353,6 +369,10 @@ func (r *Reconcile) commitFiles(ctx context.Context, instance *gerritApi.GerritM
 	message := commitMessage(instance.CommitMessage(), changeID)
 
 	if err := gitClient.Commit(instance.Spec.ProjectName, message, addFiles, gitUser); err != nil {
+		if errors.Is(err, git.ErrNothingToCommit) {
+			return errors.Wrapf(err, "config map %q changes nothing in the project", cMap.Name)
+		}
+
 		return errors.Wrap(err, "unable to commit changes")
 	}
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -349,15 +350,13 @@ func TestClient_RemoveFile(t *testing.T) {
 }
 
 // newProjectDir returns the working directory of the project "demo".
-// The project has the file dir/file.txt, the empty directory submodule and the symbolic links dir-link, file-link
-// and outside-link. The target of outside-link is the working directory, which has the file outside.txt.
 func newProjectDir(t *testing.T) string {
 	t.Helper()
 
 	workingDir := t.TempDir()
 	projectDir := path.Join(workingDir, "demo")
 
-	_, err := git.PlainInit(projectDir, false)
+	repo, err := git.PlainInit(projectDir, false)
 	require.NoError(t, err)
 
 	require.NoError(t, os.WriteFile(path.Join(workingDir, "outside.txt"), []byte("outside"), 0o600))
@@ -367,6 +366,12 @@ func newProjectDir(t *testing.T) string {
 	require.NoError(t, os.Symlink("dir", path.Join(projectDir, "dir-link")))
 	require.NoError(t, os.Symlink("dir/file.txt", path.Join(projectDir, "file-link")))
 	require.NoError(t, os.Symlink("..", path.Join(projectDir, "outside-link")))
+
+	idx, err := repo.Storer.Index()
+	require.NoError(t, err)
+
+	idx.Add("submodule").Mode = filemode.Submodule
+	require.NoError(t, repo.Storer.SetIndex(idx))
 
 	return workingDir
 }
@@ -391,6 +396,7 @@ func TestClient_CheckFilePath(t *testing.T) {
 		{filePath: ".gitignore", remove: set, want: ".gitignore"},
 		{filePath: "file-link", remove: remove, want: "file-link"},
 		{filePath: "submodule", remove: remove, want: "submodule"},
+		{filePath: "submodule-docs/file.txt", remove: set, want: "submodule-docs/file.txt"},
 
 		{filePath: "", remove: set, refused: true},
 		{filePath: "/", remove: remove, refused: true},
@@ -408,6 +414,8 @@ func TestClient_CheckFilePath(t *testing.T) {
 		{filePath: "dir", remove: set, refused: true},
 		{filePath: "dir", remove: remove, refused: true},
 		{filePath: "submodule", remove: set, refused: true},
+		{filePath: "submodule/file.txt", remove: set, refused: true},
+		{filePath: "dir/../submodule/dir/file.txt", remove: remove, refused: true},
 		{filePath: "dir/file.txt/new.txt", remove: set, refused: true},
 		{filePath: "dir/file.txt/new.txt", remove: remove, refused: true},
 		{filePath: "docs/aux.go", remove: set, refused: true},
@@ -421,7 +429,7 @@ func TestClient_CheckFilePath(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 
 			if tt.refused {
-				require.ErrorIs(t, err, ErrFilePathRefused)
+				require.ErrorIs(t, err, ErrRefused)
 				assert.ErrorContains(t, err, fmt.Sprintf("%q", tt.filePath))
 
 				return

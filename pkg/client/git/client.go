@@ -2,6 +2,7 @@ package git
 
 import (
 	"crypto/sha1"
+	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -15,14 +16,20 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
 )
 
-// ErrFilePathRefused is wrapped by the error for a path that is not the path of a project file.
-var ErrFilePathRefused = errors.New("file path is refused")
+var (
+	ErrRefused         = errors.New("is refused")
+	ErrNothingToCommit = errors.New("nothing to commit")
+)
+
+// maxDirNameLength is the limit of the usual Linux file systems, in bytes.
+const maxDirNameLength = 255
 
 type Client struct {
 	username, password string
@@ -49,12 +56,35 @@ func (c *Client) GerritBaseURL() string {
 }
 
 func (c *Client) projectPath(projectName string) string {
-	return path.Join(c.workingDir, projectName)
+	return path.Join(c.workingDir, cloneDirName(projectName))
+}
+
+// Gerrit can have the projects "team" and "team/app". One clone must not be in the directory of the other clone.
+func cloneDirName(projectName string) string {
+	name := url.PathEscape(projectName)
+	if len(name) > maxDirNameLength {
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(projectName)))
+	}
+
+	return name
+}
+
+func checkProjectName(projectName string) error {
+	if !filepath.IsLocal(projectName) || path.Clean(projectName) == "." {
+		return refuse("projectName", projectName, "it is not a path below the root of the projects")
+	}
+
+	address, err := url.Parse("/" + projectName)
+	if err != nil || address.Path != "/"+projectName {
+		return refuse("projectName", projectName, "it has a character that changes the address of the project")
+	}
+
+	return nil
 }
 
 // CheckFilePath returns filePath in the form that SetFileContents, RemoveFile and Commit accept: relative to the
 // project directory, without a leading slash.
-// The error wraps ErrFilePathRefused if the path is not the path of a project file.
+// The error wraps ErrRefused if the path is not the path of a project file.
 // remove accepts a symbolic link and an empty directory, which is a submodule in a clone.
 func (c *Client) CheckFilePath(projectName, filePath string, remove bool) (string, error) {
 	name, err := cleanFilePath(filePath)
@@ -70,6 +100,17 @@ func (c *Client) CheckFilePath(projectName, filePath string, remove bool) (strin
 	w, err := r.Worktree()
 	if err != nil {
 		return "", errors.Wrap(err, "unable to get repo worktree")
+	}
+
+	idx, err := r.Storer.Index()
+	if err != nil {
+		return "", errors.Wrap(err, "unable to read repository index")
+	}
+
+	for _, entry := range idx.Entries {
+		if entry.Mode == filemode.Submodule && strings.HasPrefix(name, entry.Name+"/") {
+			return "", refuseFilePath(filePath, "it is in a submodule")
+		}
 	}
 
 	// This file system gives an error for each path that Commit cannot add, also for a path through a symbolic link.
@@ -172,10 +213,18 @@ func cleanFilePath(filePath string) (string, error) {
 }
 
 func refuseFilePath(filePath, reason string) error {
-	return fmt.Errorf("%w: %q: %s", ErrFilePathRefused, filePath, reason)
+	return refuse("file path", filePath, reason)
+}
+
+func refuse(input, value, reason string) error {
+	return fmt.Errorf("%s %w: %q: %s", input, ErrRefused, value, reason)
 }
 
 func (c *Client) Clone(projectName string) (projectPath string, err error) {
+	if err := checkProjectName(projectName); err != nil {
+		return "", err
+	}
+
 	projectPath = c.projectPath(projectName)
 	_, err = git.PlainClone(
 		projectPath, false, &git.CloneOptions{
@@ -193,10 +242,26 @@ func (c *Client) Clone(projectName string) (projectPath string, err error) {
 	return
 }
 
+func (c *Client) RemoveClone(projectName string) error {
+	root, err := os.OpenRoot(c.workingDir)
+	if err != nil {
+		return errors.Wrap(err, "unable to open working directory")
+	}
+
+	defer func() { _ = root.Close() }()
+
+	if err := root.RemoveAll(cloneDirName(projectName)); err != nil {
+		return errors.Wrapf(err, "unable to remove clone of project: %s", projectName)
+	}
+
+	return nil
+}
+
 func (c *Client) Merge(projectName, sourceBranch, targetBranch string, options ...string) error {
 	projectDir := c.projectPath(projectName)
 
-	cmd := exec.Command("git", "checkout", targetBranch)
+	// With "--", Git does not take the branch name for a file name.
+	cmd := exec.Command("git", "checkout", targetBranch, "--")
 	cmd.Dir = projectDir
 
 	bts, err := cmd.CombinedOutput()
@@ -237,9 +302,14 @@ func (c *Client) Commit(projectName, message string, files []string, user *User)
 		}
 	}
 
-	if _, err := w.Commit(message, &git.CommitOptions{
+	_, err = w.Commit(message, &git.CommitOptions{
 		Author: &object.Signature{Name: user.Name, Email: user.Email, When: time.Now()},
-	}); err != nil {
+	})
+	if errors.Is(err, git.ErrEmptyCommit) {
+		return ErrNothingToCommit
+	}
+
+	if err != nil {
 		return errors.Wrap(err, "unable to perform git commit")
 	}
 

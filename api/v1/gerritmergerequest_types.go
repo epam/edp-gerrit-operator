@@ -15,6 +15,9 @@ type GerritMergeRequestSpec struct {
 	OwnerName string `json:"ownerName"`
 
 	// ProjectName is gerrit project name.
+	// The name is a relative path, and a project in a folder has slashes in its name: team/my-project.
+	// Refused with an error in the status: an empty name, an absolute path, a path with parent segments that leaves
+	// the root of the projects, a name with one of the characters % ? #.
 	// +required
 	// +kubebuilder:example:=`my-project`
 	ProjectName string `json:"projectName"`
@@ -31,6 +34,7 @@ type GerritMergeRequestSpec struct {
 
 	// TargetBranch is the name of the branch to which the changes should be merged.
 	// If changesConfigMap is set, the targetBranch can be only the origin HEAD branch.
+	// Refused with an error in the status: a name that is not a valid branch name, a name with the character %.
 	// +optional
 	// +kubebuilder:default=master
 	// +kubebuilder:example:=master
@@ -56,14 +60,26 @@ type GerritMergeRequestSpec struct {
 	// The path is relative to the project directory, with or without a leading slash. Absent directories are created.
 	// A path that is not the path of a project file is refused with an error in the status, and no change of the
 	// ConfigMap is committed. Refused: a path that leaves the project directory or goes through a symbolic link,
-	// a path in a .git directory, a directory, a name that Git does not accept.
+	// a path in a .git directory, a path in a submodule, a directory, a name that Git does not accept.
+	// A ConfigMap that changes nothing in the project gives an error in the status.
 	// After a correction of the ConfigMap, the operator tries again within one hour.
 	// If empty, sourceBranch should be set.
 	// +optional
 	// +kubebuilder:example:=`config-map-new-feature`
 	ChangesConfigMap string `json:"changesConfigMap,omitempty"`
 
-	// AdditionalArguments contains merge command additional command line arguments.
+	// AdditionalArguments contains additional command line options of the git merge command.
+	// They are used only with sourceBranch. Permitted options:
+	// -q, --quiet, -v, --verbose, --no-ff, --allow-unrelated-histories;
+	// -s or --strategy with one of the values ort, recursive, resolve, ours, subtree;
+	// -X or --strategy-option with one of the values ours, theirs, subtree, patience, histogram,
+	// diff-algorithm=(histogram|minimal|myers|patience), ignore-space-change, ignore-all-space, ignore-space-at-eol,
+	// ignore-cr-at-eol, renormalize, no-renormalize, no-renames, find-renames, find-renames=N, rename-threshold=N.
+	// The strategy resolve has no strategy options.
+	// A value is the next argument, or a part of the same argument: -s ours, -sours, --strategy=ours.
+	// Each other argument is refused with an error in the status, and no merge is made. This includes abbreviated
+	// options, combined short options, arguments that are not options, options that read a file, start an editor or
+	// sign, and options that can end without a merge commit: --ff, --ff-only, --squash, --no-commit.
 	// +nullable
 	// +optional
 	AdditionalArguments []string `json:"additionalArguments,omitempty"`
