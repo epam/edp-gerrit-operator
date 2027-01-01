@@ -13,6 +13,27 @@ type GitClient struct {
 	mock.Mock
 }
 
+// CheckFilePath provides a mock function with given fields: projectName, filePath, remove
+func (_m *GitClient) CheckFilePath(projectName string, filePath string, remove bool) (string, error) {
+	ret := _m.Called(projectName, filePath, remove)
+
+	var r0 string
+	if rf, ok := ret.Get(0).(func(string, string, bool) string); ok {
+		r0 = rf(projectName, filePath, remove)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+
+	var r1 error
+	if rf, ok := ret.Get(1).(func(string, string, bool) error); ok {
+		r1 = rf(projectName, filePath, remove)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // CheckoutBranch provides a mock function with given fields: projectName, branch
 func (_m *GitClient) CheckoutBranch(projectName string, branch string) error {
 	ret := _m.Called(projectName, branch)

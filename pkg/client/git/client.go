@@ -3,10 +3,12 @@ package git
 import (
 	"crypto/sha1"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,6 +20,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
 )
+
+// ErrFilePathRefused is wrapped by the error for a path that is not the path of a project file.
+var ErrFilePathRefused = errors.New("file path is refused")
 
 type Client struct {
 	username, password string
@@ -47,40 +52,127 @@ func (c *Client) projectPath(projectName string) string {
 	return path.Join(c.workingDir, projectName)
 }
 
-func (c *Client) SetFileContents(projectName, filePath, contents string) error {
-	projectPath := c.projectPath(projectName)
-	filePath = path.Join(projectPath, filePath)
-
-	fp, err := os.Create(filePath)
+// CheckFilePath returns filePath in the form that SetFileContents, RemoveFile and Commit accept: relative to the
+// project directory, without a leading slash.
+// The error wraps ErrFilePathRefused if the path is not the path of a project file.
+// remove accepts a symbolic link and an empty directory, which is a submodule in a clone.
+func (c *Client) CheckFilePath(projectName, filePath string, remove bool) (string, error) {
+	name, err := cleanFilePath(filePath)
 	if err != nil {
-		return errors.Wrapf(err, "unable to create file: %s", filePath)
+		return "", err
 	}
 
-	if _, err := fp.WriteString(contents); err != nil {
-		return errors.Wrapf(err, "unable to put file contents, file: %s", filePath)
+	r, err := git.PlainOpen(c.projectPath(projectName))
+	if err != nil {
+		return "", errors.Wrap(err, "unable to open repository")
 	}
 
-	if err := fp.Close(); err != nil {
-		return errors.Wrapf(err, "unable to close file: %s", filePath)
+	w, err := r.Worktree()
+	if err != nil {
+		return "", errors.Wrap(err, "unable to get repo worktree")
+	}
+
+	// This file system gives an error for each path that Commit cannot add, also for a path through a symbolic link.
+	info, err := w.Filesystem.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return name, nil
+	}
+
+	if err != nil {
+		return "", refuseFilePath(filePath, err.Error())
+	}
+
+	if !remove && !info.Mode().IsRegular() {
+		return "", refuseFilePath(filePath, "it is not a regular file")
+	}
+
+	if info.IsDir() {
+		entries, err := w.Filesystem.ReadDir(name)
+		if err != nil {
+			return "", errors.Wrapf(err, "unable to read directory: %s", name)
+		}
+
+		if len(entries) > 0 {
+			return "", refuseFilePath(filePath, "it is a directory with files")
+		}
+	}
+
+	return name, nil
+}
+
+// SetFileContents creates the absent parent directories of the file.
+func (c *Client) SetFileContents(projectName, filePath, contents string) error {
+	root, name, err := c.openProjectFile(projectName, filePath)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = root.Close() }()
+
+	if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
+		return errors.Wrapf(err, "unable to create directory of file: %s", name)
+	}
+
+	if err := root.WriteFile(name, []byte(contents), 0o666); err != nil {
+		return errors.Wrapf(err, "unable to write file: %s", name)
 	}
 
 	return nil
 }
 
+// RemoveFile returns false if the file does not exist.
 func (c *Client) RemoveFile(projectName, filePath string) (bool, error) {
-	projectPath := c.projectPath(projectName)
-	filePath = path.Join(projectPath, filePath)
-
-	err := os.Remove(filePath)
+	root, name, err := c.openProjectFile(projectName, filePath)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			return false, errors.Wrapf(err, "unable to remove file: %s", filePath)
+		return false, err
+	}
+
+	defer func() { _ = root.Close() }()
+
+	if err := root.Remove(name); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
 		}
 
-		return false, nil
+		return false, errors.Wrapf(err, "unable to remove file: %s", name)
 	}
 
 	return true, nil
+}
+
+// openProjectFile returns the project directory and the path of the file in it.
+// Access through the returned root cannot leave the project directory.
+func (c *Client) openProjectFile(projectName, filePath string) (*os.Root, string, error) {
+	name, err := cleanFilePath(filePath)
+	if err != nil {
+		return nil, "", err
+	}
+
+	root, err := os.OpenRoot(c.projectPath(projectName))
+	if err != nil {
+		return nil, "", errors.Wrap(err, "unable to open project directory")
+	}
+
+	return root, name, nil
+}
+
+func cleanFilePath(filePath string) (string, error) {
+	name := path.Clean(strings.TrimLeft(filePath, "/"))
+	if name == "." || !filepath.IsLocal(name) {
+		return "", refuseFilePath(filePath, "it is not a file in the project directory")
+	}
+
+	for segment := range strings.SplitSeq(name, "/") {
+		if strings.EqualFold(segment, git.GitDirName) {
+			return "", refuseFilePath(filePath, "it is in a Git directory")
+		}
+	}
+
+	return name, nil
+}
+
+func refuseFilePath(filePath, reason string) error {
+	return fmt.Errorf("%w: %q: %s", ErrFilePathRefused, filePath, reason)
 }
 
 func (c *Client) Clone(projectName string) (projectPath string, err error) {

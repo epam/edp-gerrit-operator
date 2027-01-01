@@ -53,6 +53,11 @@ type GerritMergeRequestSpec struct {
 	// format: {"path": "/controllers/user.go", "contents": "some code here"} - to add file
 	// or format: {"path": "/controllers/user.go"} - to remove file.
 	// If files already exist in the project, they will be overwritten.
+	// The path is relative to the project directory, with or without a leading slash. Absent directories are created.
+	// A path that is not the path of a project file is refused with an error in the status, and no change of the
+	// ConfigMap is committed. Refused: a path that leaves the project directory or goes through a symbolic link,
+	// a path in a .git directory, a directory, a name that Git does not accept.
+	// After a correction of the ConfigMap, the operator tries again within one hour.
 	// If empty, sourceBranch should be set.
 	// +optional
 	// +kubebuilder:example:=`config-map-new-feature`
