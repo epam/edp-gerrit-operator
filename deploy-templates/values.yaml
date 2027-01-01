@@ -66,7 +66,7 @@ gerrit:
   # -- Define gerrit docker image name
   image: "epamedp/edp-gerrit"
   # -- Define gerrit docker image tag. Lowest supported version: 3.14
-  version: "3.14.2"
+  version: "3.14.6"
   # -- If defined, a imagePullPolicy applied for gerrit deployment
   imagePullPolicy: "IfNotPresent"
   # --  Secrets to pull from private Docker registry;
@@ -112,7 +112,7 @@ gerrit:
     # -- Flag for enabling additional CA certificates
     enabled: false
     # -- Change init CA certificates container image
-    image: adoptopenjdk/openjdk11:alpine
+    image: eclipse-temurin:21.0.13.1_2-jre-alpine-3.24
     # -- Name of the secret containing additional CA certificates
     secret: secret-name
 
