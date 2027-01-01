@@ -36,7 +36,7 @@ spec:
       initContainers:
       {{- if .Values.gerrit.caCerts.enabled }}
         - name: ca-certs
-          image: {{ default "adoptopenjdk/openjdk11:alpine" .Values.gerrit.caCerts.image }}
+          image: {{ required "gerrit.caCerts.image is required when gerrit.caCerts.enabled is true" .Values.gerrit.caCerts.image }}
           imagePullPolicy: {{ .Values.gerrit.imagePullPolicy  }}
           command: ["sh"]
           args: ["-c", "cp -f \"${JAVA_HOME}/lib/security/cacerts\" /tmp/certs/cacerts; if [ \"$(ls /tmp/secrets/ca-certs)\" ]; then for f in /tmp/secrets/ca-certs/*; do keytool -importcert -file \"${f}\" -alias \"$(basename \"${f}\")\" -keystore /tmp/certs/cacerts -storepass changeit -trustcacerts -noprompt; done; fi;"]
