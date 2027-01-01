@@ -9,7 +9,6 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
-	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -92,31 +91,19 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 	reqLogger.V(2).Info("Reconciling GerritProject has been started")
 
 	var instance gerritApi.GerritProject
-	if err := r.client.Get(context.TODO(), request.NamespacedName, &instance); err != nil {
-		if k8sErrors.IsNotFound(err) {
-			reqLogger.Info("instance not found")
-			return
+
+	return helper.ReconcileInstance(ctx, r.client, request.NamespacedName, &instance, finalizerName, reqLogger, func() reconcile.Result {
+		if err := r.tryToReconcile(ctx, &instance); err != nil {
+			reqLogger.Error(err, "unable to reconcile GerritProject")
+			instance.Status.Value = err.Error()
+
+			return reconcile.Result{RequeueAfter: requeueTime}
 		}
 
-		return reconcile.Result{}, errors.Wrap(err, "unable to get GerritProject instance")
-	}
+		instance.Status.Value = helper.StatusOK
 
-	defer func() {
-		if err := r.client.Status().Update(context.Background(), &instance); err != nil {
-			reqLogger.Error(err, "unable to update instance status")
-		}
-	}()
-
-	if err := r.tryToReconcile(ctx, &instance); err != nil {
-		reqLogger.Error(err, "unable to reconcile GerritProject")
-		instance.Status.Value = err.Error()
-
-		return reconcile.Result{RequeueAfter: requeueTime}, nil
-	}
-
-	instance.Status.Value = helper.StatusOK
-
-	return
+		return reconcile.Result{}
+	})
 }
 
 func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.GerritProject) error {
@@ -125,7 +112,22 @@ func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.Gerr
 		return errors.Wrap(err, "unable to init gerrit client")
 	}
 
-	_, err = cl.GetProject(instance.Spec.Name)
+	if instance.GetDeletionTimestamp().IsZero() {
+		if err := createOrUpdateProject(cl, instance); err != nil {
+			return err
+		}
+	}
+
+	if err := helper.TryToDelete(ctx, r.client, instance, finalizerName,
+		r.makeDeletionFunc(cl, instance.Spec.Name)); err != nil {
+		return errors.Wrap(err, "error during TryToDelete")
+	}
+
+	return nil
+}
+
+func createOrUpdateProject(cl gerritClient.ClientInterface, instance *gerritApi.GerritProject) error {
+	_, err := cl.GetProject(instance.Spec.Name)
 	if err != nil && !gerritClient.IsErrDoesNotExist(err) {
 		return errors.Wrap(err, "unable to get project")
 	}
@@ -152,17 +154,12 @@ func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.Gerr
 		}
 	}
 
-	if err := helper.TryToDelete(ctx, r.client, instance, finalizerName,
-		r.makeDeletionFunc(cl, instance.Spec.Name)); err != nil {
-		return errors.Wrap(err, "error during TryToDelete")
-	}
-
 	return nil
 }
 
 func (*Reconcile) makeDeletionFunc(gc gerritClient.ClientInterface, projectName string) func() error {
 	return func() error {
-		if err := gc.DeleteProject(projectName); err != nil {
+		if err := gc.DeleteProject(projectName); err != nil && !gerritClient.IsErrDoesNotExist(err) {
 			return errors.Wrap(err, "unable to delete project")
 		}
 

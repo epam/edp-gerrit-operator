@@ -91,6 +91,7 @@ func (gc *Client) UpdateProject(prj *Project) error {
 	return parseRestyResponse(rsp, err)
 }
 
+// DeleteProject returns DoesNotExistError only when the project does not exist.
 func (gc *Client) DeleteProject(name string) error {
 	rsp, err := gc.resty.R().SetHeader(contentType, applicationJson).
 		SetBody(map[string]bool{
@@ -98,7 +99,22 @@ func (gc *Client) DeleteProject(name string) error {
 			"preserve": false,
 		}).Post(fmt.Sprintf("/projects/%s/delete-project~delete", url.QueryEscape(name)))
 
-	return parseRestyResponse(rsp, err)
+	deleteErr := parseRestyResponse(rsp, err)
+	if !IsErrDoesNotExist(deleteErr) {
+		return deleteErr
+	}
+
+	// Gerrit answers 404 also when the delete-project plugin is not installed.
+	_, err = gc.GetProject(name)
+	if err == nil {
+		return errors.Errorf("project exists, check that the delete-project plugin is installed: %s", deleteErr)
+	}
+
+	if !IsErrDoesNotExist(err) {
+		return errors.Wrap(err, "unable to check that the project does not exist")
+	}
+
+	return deleteErr
 }
 
 func (gc *Client) ListProjects(_type string) ([]Project, error) {

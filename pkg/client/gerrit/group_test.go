@@ -129,7 +129,7 @@ func TestClient_DeleteUserFromGroup_RespErr(t *testing.T) {
 	}
 
 	httpmock.RegisterResponder("DELETE", "//%2Fgroups%2F"+groupName+"%2Fmembers%2F"+
-		username+"/groups/"+groupName+"/members/"+username, httpmock.NewStringResponder(404, ""))
+		username+"/groups/"+groupName+"/members/"+username, httpmock.NewStringResponder(500, ""))
 
 	err := cl.DeleteUserFromGroup(groupName, username)
 

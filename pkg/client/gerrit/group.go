@@ -3,6 +3,9 @@ package gerrit
 import (
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/pkg/errors"
 )
@@ -40,10 +43,27 @@ type Group struct {
 }
 
 type GroupMember struct {
-	Email    string `json:"email"`
-	Username string `json:"username"`
+	AccountID int    `json:"_account_id"`
+	Name      string `json:"name"`
+	Email     string `json:"email"`
+	Username  string `json:"username"`
 }
 
+// matches compares the member with an account identifier in each form that Gerrit accepts, other than "self" and "me".
+func (m *GroupMember) matches(accountID string) bool {
+	return slices.ContainsFunc([]string{
+		strconv.Itoa(m.AccountID),
+		m.Username,
+		m.Email,
+		m.Name,
+		fmt.Sprintf("%s <%s>", m.Name, m.Email),
+		fmt.Sprintf("%s (%d)", m.Name, m.AccountID),
+	}, func(id string) bool {
+		return strings.EqualFold(id, accountID)
+	})
+}
+
+// DeleteUserFromGroup returns DoesNotExistError only when the group does not exist or the account is not its member.
 func (gc *Client) DeleteUserFromGroup(groupName, username string) error {
 	resp, err := gc.resty.R().
 		SetHeader(acceptHeader, applicationJson).
@@ -52,11 +72,40 @@ func (gc *Client) DeleteUserFromGroup(groupName, username string) error {
 		return errors.Wrapf(err, "Unable to get Gerrit groups")
 	}
 
+	if resp.StatusCode() == http.StatusNotFound {
+		return gc.checkMemberIsGone(groupName, username)
+	}
+
 	if resp.StatusCode() != http.StatusNoContent {
 		return errors.Errorf("wrong response code: %d, body: %s", resp.StatusCode(), resp.String())
 	}
 
 	return nil
+}
+
+// checkMemberIsGone is for a 404 to the delete of a member. Gerrit gives this answer also when it does not resolve
+// the account: it finds an inactive account only by its number, and no account by an ambiguous name.
+func (gc *Client) checkMemberIsGone(groupName, accountID string) error {
+	resp, err := gc.resty.R().
+		SetHeader(acceptHeader, applicationJson).
+		Get(fmt.Sprintf("groups/%s/members/", groupName))
+	if err := parseRestyResponse(resp, err); err != nil {
+		return errors.Wrapf(err, "unable to get members of group %s", groupName)
+	}
+
+	var members []GroupMember
+	if err := decodeGerritResponse(resp.String(), &members); err != nil {
+		return errors.Wrapf(err, "unable to unmarshal members of group %s", groupName)
+	}
+
+	for i := range members {
+		if members[i].matches(accountID) {
+			return errors.Errorf("account %s is a member of group %s, but Gerrit does not find it: use the account number %d",
+				accountID, groupName, members[i].AccountID)
+		}
+	}
+
+	return DoesNotExistError(fmt.Sprintf("account %s is not a member of group %s", accountID, groupName))
 }
 
 func (gc *Client) AddUserToGroup(groupName, username string) error {
