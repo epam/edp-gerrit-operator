@@ -1,6 +1,7 @@
 package git
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -345,4 +346,113 @@ func TestClient_RemoveFile(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// newProjectDir returns the working directory of the project "demo".
+// The project has the file dir/file.txt, the empty directory submodule and the symbolic links dir-link, file-link
+// and outside-link. The target of outside-link is the working directory, which has the file outside.txt.
+func newProjectDir(t *testing.T) string {
+	t.Helper()
+
+	workingDir := t.TempDir()
+	projectDir := path.Join(workingDir, "demo")
+
+	_, err := git.PlainInit(projectDir, false)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(path.Join(workingDir, "outside.txt"), []byte("outside"), 0o600))
+	require.NoError(t, os.Mkdir(path.Join(projectDir, "dir"), 0o755))
+	require.NoError(t, os.Mkdir(path.Join(projectDir, "submodule"), 0o755))
+	require.NoError(t, os.WriteFile(path.Join(projectDir, "dir/file.txt"), []byte("old"), 0o600))
+	require.NoError(t, os.Symlink("dir", path.Join(projectDir, "dir-link")))
+	require.NoError(t, os.Symlink("dir/file.txt", path.Join(projectDir, "file-link")))
+	require.NoError(t, os.Symlink("..", path.Join(projectDir, "outside-link")))
+
+	return workingDir
+}
+
+func TestClient_CheckFilePath(t *testing.T) {
+	workingDir := newProjectDir(t)
+	cl := New("", workingDir, "", "")
+
+	const set, remove = false, true
+
+	tests := []struct {
+		filePath string
+		remove   bool
+		want     string
+		refused  bool
+	}{
+		{filePath: "dir/file.txt", remove: set, want: "dir/file.txt"},
+		{filePath: "dir/file.txt", remove: remove, want: "dir/file.txt"},
+		{filePath: "//dir/file.txt", remove: set, want: "dir/file.txt"},
+		{filePath: "dir/../dir/./file.txt", remove: set, want: "dir/file.txt"},
+		{filePath: "new/nested/file.txt", remove: set, want: "new/nested/file.txt"},
+		{filePath: ".gitignore", remove: set, want: ".gitignore"},
+		{filePath: "file-link", remove: remove, want: "file-link"},
+		{filePath: "submodule", remove: remove, want: "submodule"},
+
+		{filePath: "", remove: set, refused: true},
+		{filePath: "/", remove: remove, refused: true},
+		{filePath: "dir/..", remove: remove, refused: true},
+		{filePath: "../outside.txt", remove: set, refused: true},
+		{filePath: "../outside.txt", remove: remove, refused: true},
+		{filePath: "/../outside.txt", remove: set, refused: true},
+		{filePath: "dir/../../outside.txt", remove: set, refused: true},
+		{filePath: "outside-link/outside.txt", remove: set, refused: true},
+		{filePath: "outside-link/outside.txt", remove: remove, refused: true},
+		{filePath: "dir-link/file.txt", remove: set, refused: true},
+		{filePath: "file-link", remove: set, refused: true},
+		{filePath: ".git/config", remove: remove, refused: true},
+		{filePath: "dir/.GIT", remove: set, refused: true},
+		{filePath: "dir", remove: set, refused: true},
+		{filePath: "dir", remove: remove, refused: true},
+		{filePath: "submodule", remove: set, refused: true},
+		{filePath: "dir/file.txt/new.txt", remove: set, refused: true},
+		{filePath: "dir/file.txt/new.txt", remove: remove, refused: true},
+		{filePath: "docs/aux.go", remove: set, refused: true},
+		{filePath: "docs/new\nline.txt", remove: set, refused: true},
+		{filePath: strings.Repeat("n", 300), remove: set, refused: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%q remove=%t", tt.filePath, tt.remove), func(t *testing.T) {
+			got, err := cl.CheckFilePath("demo", tt.filePath, tt.remove)
+			assert.Equal(t, tt.want, got)
+
+			if tt.refused {
+				require.ErrorIs(t, err, ErrFilePathRefused)
+				assert.ErrorContains(t, err, fmt.Sprintf("%q", tt.filePath))
+
+				return
+			}
+
+			require.NoError(t, err)
+		})
+	}
+
+	_, err := cl.CheckFilePath("absent", "file.txt", set)
+	require.EqualError(t, err, "unable to open repository: repository does not exist")
+}
+
+func TestClient_FileChangesStayInProject(t *testing.T) {
+	workingDir := newProjectDir(t)
+	cl := New("", workingDir, "", "")
+
+	for _, filePath := range []string{"../outside.txt", "/../outside.txt", "outside-link/outside.txt"} {
+		t.Run(filePath, func(t *testing.T) {
+			require.Error(t, cl.SetFileContents("demo", filePath, "new"))
+
+			removed, err := cl.RemoveFile("demo", filePath)
+			require.Error(t, err)
+			assert.False(t, removed)
+
+			content, err := os.ReadFile(path.Join(workingDir, "outside.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, "outside", string(content))
+		})
+	}
+
+	require.Error(t, cl.SetFileContents("demo", "outside-link/new/file.txt", "new"))
+	assert.NoDirExists(t, path.Join(workingDir, "new"))
 }

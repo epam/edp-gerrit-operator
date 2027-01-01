@@ -56,6 +56,7 @@ type GitClient interface {
 	SetProjectUser(projectName string, user *git.User) error
 	CheckoutBranch(projectName, branch string) error
 	Commit(projectName, message string, files []string, user *git.User) error
+	CheckFilePath(projectName, filePath string, remove bool) (string, error)
 	SetFileContents(projectName, filePath, contents string) error
 	RemoveFile(projectName, filePath string) (bool, error)
 }
@@ -177,6 +178,11 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 	if requeue, err := r.tryReconcile(ctx, &instance); err != nil {
 		instance.Status.Value = err.Error()
 		result.RequeueAfter = time.Second * helper.DefaultRequeueTime
+
+		// The controller does not watch the ConfigMap and the project. A change of the spec starts a reconcile at once.
+		if errors.Is(err, git.ErrFilePathRefused) {
+			result.RequeueAfter = helper.MaxTimeOut
+		}
 
 		reqLogger.Error(err, "an error has occurred while handling GerritMergeRequest", "name",
 			request.Name)
@@ -302,7 +308,8 @@ func (r *Reconcile) commitFiles(ctx context.Context, instance *gerritApi.GerritM
 		return errors.Wrap(err, "unable to checkout branch")
 	}
 
-	addFiles := make([]string, 0, len(cMap.Data))
+	// All paths are checked against the project as cloned, before the first write.
+	files := make([]MRConfigMapFile, 0, len(cMap.Data))
 
 	for _, mrContents := range cMap.Data {
 		var mrFile MRConfigMapFile
@@ -310,6 +317,18 @@ func (r *Reconcile) commitFiles(ctx context.Context, instance *gerritApi.GerritM
 			return errors.Wrap(err, "unable to decode file")
 		}
 
+		checkedPath, err := gitClient.CheckFilePath(instance.Spec.ProjectName, mrFile.Path, mrFile.Contents == nil)
+		if err != nil {
+			return errors.Wrap(err, "unable to check file path")
+		}
+
+		mrFile.Path = checkedPath
+		files = append(files, mrFile)
+	}
+
+	addFiles := make([]string, 0, len(files))
+
+	for _, mrFile := range files {
 		fileChanged := true
 
 		if mrFile.Contents != nil {

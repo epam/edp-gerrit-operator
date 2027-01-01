@@ -249,6 +249,8 @@ func (s *ControllerTestSuite) TestConfigMap() {
 		Return("http://gerrit.com/merge/1", nil)
 	s.gitClient.On("CheckoutBranch", s.mergeRequest.Spec.ProjectName, s.mergeRequest.TargetBranch()).
 		Return(nil)
+	s.gitClient.On("CheckFilePath", s.mergeRequest.Spec.ProjectName, "test.txt", false).Return("test.txt", nil)
+	s.gitClient.On("CheckFilePath", s.mergeRequest.Spec.ProjectName, "test2.txt", true).Return("test2.txt", nil)
 	s.gitClient.On("SetFileContents", s.mergeRequest.Spec.ProjectName, "test.txt", "test").Return(nil)
 	s.gitClient.On("RemoveFile", s.mergeRequest.Spec.ProjectName, "test2.txt").Return(true, nil)
 	s.gitClient.On("Commit",
