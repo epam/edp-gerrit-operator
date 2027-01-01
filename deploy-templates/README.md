@@ -25,7 +25,6 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | annotations | object | `{}` |  |
 | gerrit.affinity | object | `{}` |  |
 | gerrit.annotations | object | `{}` |  |
-| gerrit.basePath | string | `""` | Base path for Gerrit URL, without a leading or trailing slash, for example "gerrit" |
 | gerrit.caCerts.enabled | bool | `false` | Flag for enabling additional CA certificates |
 | gerrit.caCerts.image | string | `"eclipse-temurin:21.0.13.1_2-jre-alpine-3.24"` | Change init CA certificates container image |
 | gerrit.caCerts.secret | string | `"secret-name"` | Name of the secret containing additional CA certificates |
@@ -36,12 +35,11 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | gerrit.imagePullSecrets | string | `nil` | Secrets to pull from private Docker registry; |
 | gerrit.ingress.annotations | object | `{"nginx.ingress.kubernetes.io/proxy-body-size":"0"}` | Annotations of the Ingress or OpenShift Route. proxy-body-size "0": no body limit. The ingress-nginx default (1m) rejects larger Git pushes with 413. To keep a limit, set a size, for example "512m" |
 | gerrit.ingress.ingressClassName | string | `""` | IngressClass name, for example "nginx". Empty: the field is not set |
-| gerrit.ingress.pathType | string | `""` | pathType of the Ingress path: Prefix, Exact or ImplementationSpecific. Empty: ImplementationSpecific with gerrit.basePath, Prefix without it. With gerrit.basePath the path is a regular expression, which ingress-nginx refuses with Prefix and Exact by default |
+| gerrit.ingress.pathType | string | `"Prefix"` | pathType of the Ingress path: Prefix, Exact or ImplementationSpecific |
 | gerrit.ingress.tls | list | `[]` | TLS of the Ingress. Helm template expressions in it are evaluated |
 | gerrit.javaOptions | string | `""` | Values to add to JAVA_OPTIONS |
 | gerrit.name | string | `"gerrit"` | Gerrit name. The operator makes the password Secret of the CI user, `<name>-ciuser-password`, and the GitServer Secret, `ci-gerrit`. A change of the password Secret does not change the token in the GitServer Secret or the password in Gerrit. A deleted password Secret comes back with a new password that Gerrit does not accept: write the old password into it |
 | gerrit.nodeSelector | object | `{}` |  |
-| gerrit.port | string | `"8080"` | HTTP port |
 | gerrit.resources.limits.memory | string | `"2Gi"` |  |
 | gerrit.resources.requests.cpu | string | `"100m"` |  |
 | gerrit.resources.requests.memory | string | `"512Mi"` |  |

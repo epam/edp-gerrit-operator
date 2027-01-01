@@ -394,7 +394,7 @@ func (s ComponentService) getGerritRestApiUrl(instance *gerritApi.Gerrit) (strin
 	}
 
 	gerritApiUrl := fmt.Sprintf("http://%v.%v:%v/%v", instance.Name, instance.Namespace, spec.GerritPort,
-		instance.Spec.GetBasePath())
+		spec.GerritRestApiUrlPath)
 
 	if !s.runningInCluster() {
 		h, sc, err := s.PlatformService.GetExternalEndpoint(instance.Namespace, instance.Name)
@@ -402,7 +402,7 @@ func (s ComponentService) getGerritRestApiUrl(instance *gerritApi.Gerrit) (strin
 			return "", errors.Wrapf(err, "Failed to get external endpoint for %v/%v", instance.Namespace, instance.Name)
 		}
 
-		gerritApiUrl = fmt.Sprintf("%v://%v/%v", sc, h, instance.Spec.GetBasePath())
+		gerritApiUrl = fmt.Sprintf("%v://%v/%v", sc, h, spec.GerritRestApiUrlPath)
 	}
 
 	return gerritApiUrl, nil

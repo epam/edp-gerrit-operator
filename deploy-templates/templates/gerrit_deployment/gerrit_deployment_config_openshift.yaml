@@ -40,7 +40,7 @@ spec:
             - name: LISTEN_ADDR
               value: "off"
             - name: WEBURL
-              value: https://{{if .Values.gerrit.basePath}}{{.Values.global.dnsWildCard}}{{else}}gerrit-{{ .Release.Namespace }}.{{.Values.global.dnsWildCard}}{{end}}
+              value: https://gerrit-{{ .Release.Namespace }}.{{ .Values.global.dnsWildCard }}
             - name: GERRIT_INIT_ARGS
               value: '--install-plugin=delete-project --install-plugin=commit-message-length-validator --install-plugin=download-commands
                         --install-plugin=hooks --install-plugin=reviewnotes --install-plugin=singleusergroup --install-plugin=replication --install-plugin=webhooks'
@@ -51,7 +51,7 @@ spec:
           imagePullPolicy: "{{ .Values.gerrit.imagePullPolicy }}"
           name: {{ .Values.gerrit.name }}
           ports:
-            - containerPort: {{ .Values.gerrit.port }}
+            - containerPort: 8080
               protocol: TCP
           # The startup probe absorbs the slow first boot (site init + reindex),
           # so readiness needs no fixed initial delay: a warm Gerrit serves in
@@ -59,7 +59,7 @@ spec:
           startupProbe:
             httpGet:
               path: /
-              port: {{ .Values.gerrit.port }}
+              port: 8080
               scheme: HTTP
             periodSeconds: 5
             timeoutSeconds: 5
@@ -68,7 +68,7 @@ spec:
             failureThreshold: 3
             httpGet:
               path: /
-              port: {{ .Values.gerrit.port }}
+              port: 8080
               scheme: HTTP
             periodSeconds: 10
             successThreshold: 1

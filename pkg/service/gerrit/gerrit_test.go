@@ -333,28 +333,33 @@ func TestNewComponentService(t *testing.T) {
 }
 
 func TestComponentService_GetGerritRestApiUrl(t *testing.T) {
-	ps := pmock.PlatformService{}
-	s := ComponentService{
-		PlatformService: &ps,
+	tests := []struct {
+		name       string
+		restAPIUrl string
+		inCluster  bool
+		want       string
+	}{
+		{name: "in the cluster", inCluster: true, want: "http://g1.ns1:8080/a/"},
+		{name: "out of the cluster", want: "https://gerrit.example.com/a/"},
+		{name: "address of the spec", restAPIUrl: "https://example.com/a/", want: "https://example.com/a/"},
 	}
-	basePath := "kong"
-	g := gerritApi.Gerrit{Spec: gerritApi.GerritSpec{BasePath: basePath}, ObjectMeta: metaV1.ObjectMeta{
-		Name:      "g1",
-		Namespace: "ns1",
-	}}
 
-	ps.On("GetExternalEndpoint", g.Namespace, g.Name).Return("gerrit.host", "http", nil)
-	url, err := s.getGerritRestApiUrl(&g)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := gerritApi.Gerrit{
+				ObjectMeta: metaV1.ObjectMeta{Name: "g1", Namespace: "ns1"},
+				Spec:       gerritApi.GerritSpec{RestAPIUrl: tt.restAPIUrl},
+			}
+			ps := &pmock.PlatformService{}
+			ps.On("GetExternalEndpoint", g.Namespace, g.Name).Return("gerrit.example.com", "https", nil).Maybe()
 
-	assert.NoError(t, err)
-	assert.Contains(t, url, basePath)
+			s := ComponentService{PlatformService: ps, runningInClusterFunc: func() bool { return tt.inCluster }}
 
-	g.Spec.RestAPIUrl = "url"
-	url, err = s.getGerritRestApiUrl(&g)
-	assert.NoError(t, err)
-	assert.Equal(t, g.Spec.RestAPIUrl, url)
-
-	ps.AssertExpectations(t)
+			url, err := s.getGerritRestApiUrl(&g)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, url)
+		})
+	}
 }
 
 func TestComponentService_exposeArgoCDConfiguration(t *testing.T) {

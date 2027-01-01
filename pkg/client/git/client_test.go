@@ -125,12 +125,12 @@ func TestClient_CloneAndPush_BaseURL(t *testing.T) {
 	t.Setenv("no_proxy", "127.0.0.1")
 
 	tests := []struct {
-		name     string
-		basePath string
+		name    string
+		urlPath string
 	}{
-		{name: "no final slash", basePath: "/a"},
-		{name: "one final slash", basePath: "/a/"},
-		{name: "two final slashes", basePath: "/a//"},
+		{name: "no final slash", urlPath: "/a"},
+		{name: "one final slash", urlPath: "/a/"},
+		{name: "two final slashes", urlPath: "/a//"},
 	}
 
 	for _, tt := range tests {
@@ -151,7 +151,7 @@ func TestClient_CloneAndPush_BaseURL(t *testing.T) {
 			require.NoError(t, err)
 
 			server := newGitServer(t, root)
-			cl := New(server.URL+tt.basePath, t.TempDir(), "admin", "secret")
+			cl := New(server.URL+tt.urlPath, t.TempDir(), "admin", "secret")
 
 			clonePath, err := cl.Clone("demo")
 			require.NoError(t, err)

@@ -1,4 +1,4 @@
-{{ if eq .Values.global.platform "kubernetes" -}}
+{{ if and .Values.gerrit.deploy (eq .Values.global.platform "kubernetes") -}}
 kind: Ingress
 apiVersion: networking.k8s.io/v1
 metadata:
@@ -19,11 +19,11 @@ spec:
 {{ tpl (toYaml .Values.gerrit.ingress.tls) $ | indent 4 }}
 {{- end }}
   rules:
-    - host: {{if .Values.gerrit.basePath}}{{ .Values.global.dnsWildCard }}{{else}}gerrit-{{ .Release.Namespace }}.{{ .Values.global.dnsWildCard }}{{end}}
+    - host: gerrit-{{ .Release.Namespace }}.{{ .Values.global.dnsWildCard }}
       http:
         paths:
-          - path: {{if .Values.gerrit.basePath}}/{{.Values.gerrit.basePath}}(/|$)(.*){{else}}/{{end}}
-            pathType: {{ .Values.gerrit.ingress.pathType | default (ternary "Prefix" "ImplementationSpecific" (empty .Values.gerrit.basePath)) }}
+          - path: /
+            pathType: {{ .Values.gerrit.ingress.pathType | default "Prefix" }}
             backend:
               service:
                 name: {{ .Values.gerrit.name }}

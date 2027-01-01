@@ -164,7 +164,7 @@ func TestErrorTextPredicate(t *testing.T) {
 			name: "error text and spec",
 			change: func(instance *gerritApi.Gerrit) {
 				instance.Status.Error = "new"
-				instance.Spec.BasePath = "new"
+				instance.Spec.RestAPIUrl = "new"
 			},
 			want: true,
 		},
