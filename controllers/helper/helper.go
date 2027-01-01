@@ -201,6 +201,10 @@ func GetGerritClient(ctx context.Context, cl client.Client, instance client.Obje
 		return nil, err
 	}
 
+	return newGerritClient(service, gerritInstance)
+}
+
+func newGerritClient(service gerritService.Interface, gerritInstance *gerritApi.Gerrit) (gerritClient.ClientInterface, error) {
 	gerritCl, err := service.GetRestClient(gerritInstance)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to get rest client")
@@ -295,6 +299,10 @@ func TryToDelete(ctx context.Context, k8sClient client.Client, instance client.O
 		return errors.Wrap(err, "unable to perform delete function")
 	}
 
+	return removeFinalizer(ctx, k8sClient, instance, finalizerName)
+}
+
+func removeFinalizer(ctx context.Context, k8sClient client.Client, instance client.Object, finalizerName string) error {
 	finalizers := instance.GetFinalizers()
 	finalizers = RemoveString(finalizers, finalizerName)
 	instance.SetFinalizers(finalizers)

@@ -3,6 +3,7 @@ package gerritgroupmember
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
@@ -47,6 +48,14 @@ func newTestReconcile(
 
 func testGerrit() *gerritApi.Gerrit {
 	return &gerritApi.Gerrit{ObjectMeta: metaV1.ObjectMeta{Namespace: "ns", Name: "ger1"}}
+}
+
+func gerritInDeletion() *gerritApi.Gerrit {
+	instance := testGerrit()
+	instance.Finalizers = []string{metaV1.FinalizerDeleteDependents}
+	instance.DeletionTimestamp = &metaV1.Time{Time: time.Now()}
+
+	return instance
 }
 
 // reconcileDeleted deletes the instance in Kubernetes and runs one reconcile.
@@ -211,6 +220,8 @@ func TestReconcile_Reconcile_NoCallToGerrit(t *testing.T) {
 	}{
 		{name: "in deletion, Gerrit resource is gone", deleted: true},
 		{name: "not in deletion, Gerrit resource is gone", wantStatus: "not found"},
+		{name: "in deletion, Gerrit resource is in deletion", deleted: true, objects: []client.Object{gerritInDeletion()}},
+		{name: "not in deletion, Gerrit resource is in deletion", objects: []client.Object{gerritInDeletion()}, wantStatus: "is in deletion"},
 		{name: "finalizer is not added", objects: []client.Object{testGerrit()}, funcs: failUpdate, wantStatus: "server error"},
 	}
 

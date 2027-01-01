@@ -48,6 +48,37 @@ In order to install the KubeRocketCI Gerrit Operator, follow the steps below:
     ```
 5. Check the <edp-project> namespace that should contain Deployment with your operator in a running status.
 
+## Uninstallation
+
+Delete the resources of Gerrit first, while the operator runs: it removes their finalizers. A namespace that is deleted before them can stay in the state `Terminating`.
+
+_**NOTE:** Step 4 deletes the Gerrit server that the chart installed, with its data volume and all Git repositories. Make a backup before it._
+
+1. Delete the `GerritMergeRequest` resources. The operator abandons their open changes in Gerrit:
+    ```bash
+    kubectl --namespace <edp-project> delete gerritmergerequests.v2.edp.epam.com --all
+    ```
+    In an operator version without the correction for this case, the command does not end for a `GerritMergeRequest` whose change or project is gone in Gerrit: stop the command and remove the finalizer of each resource that stays:
+    ```bash
+    kubectl --namespace <edp-project> patch gerritmergerequests.v2.edp.epam.com <name> --type merge --patch '{"metadata":{"finalizers":null}}'
+    ```
+2. Delete the `Gerrit` resource. Projects, access rights and group members stay in the Gerrit server:
+    ```bash
+    kubectl --namespace <edp-project> delete gerrits.v2.edp.epam.com --all
+    ```
+3. Wait until this command finds no resources. Delete each resource that stays. A `GerritGroupMember` whose delete failed before is tried again after `groupMemberSyncInterval`:
+    ```bash
+    kubectl --namespace <edp-project> get gerritprojects,gerritprojectaccesses,gerritgroupmembers
+    ```
+4. Delete the release. Stop here when the namespace has other applications:
+    ```bash
+    helm uninstall gerrit-operator --namespace <edp-project>
+    ```
+    Then delete the namespace when it has only this install. This deletes all objects in it:
+    ```bash
+    kubectl delete namespace <edp-project>
+    ```
+
 ## Local Development
 
 In order to develop the operator, first set up a local environment. For details, please refer to the [Developer Guide](https://docs.kuberocketci.io/docs/developer-guide/local-development) page.

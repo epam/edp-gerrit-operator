@@ -41,19 +41,29 @@ type GerritObject struct {
 func ReconcileGerritObject(ctx context.Context, k8sClient client.Client, service gerritService.Interface, obj *GerritObject) error {
 	isDeleted := !obj.Instance.GetDeletionTimestamp().IsZero()
 
-	cl, err := GetGerritClient(ctx, k8sClient, obj.Instance, obj.OwnerName, service)
+	gerritInstance, err := findGerrit(ctx, k8sClient, obj.Instance, obj.OwnerName)
+	isGerritInDeletion := err == nil && !gerritInstance.GetDeletionTimestamp().IsZero()
 
-	isGerritGone := isDeleted && IsErrGerritNotFound(err)
-	if err != nil && !isGerritGone {
+	if isDeleted && (isGerritInDeletion || IsErrGerritNotFound(err)) {
+		ctrl.LoggerFrom(ctx).Info("Gerrit resource is gone or in deletion, the object in Gerrit is not removed")
+
+		return removeFinalizer(ctx, k8sClient, obj.Instance, obj.FinalizerName)
+	}
+
+	if isGerritInDeletion {
+		return errors.Errorf("Gerrit resource %q is in deletion, nothing is written to Gerrit", gerritInstance.Name)
+	}
+
+	if err != nil {
+		return errors.Wrap(err, "unable to init gerrit client")
+	}
+
+	cl, err := newGerritClient(service, gerritInstance)
+	if err != nil {
 		return errors.Wrap(err, "unable to init gerrit client")
 	}
 
 	deleteFunc := func() error {
-		if isGerritGone {
-			ctrl.LoggerFrom(ctx).Info("Gerrit resource not found, the object in Gerrit is not removed")
-			return nil
-		}
-
 		if err := obj.Delete(cl); err != nil && !gerritClient.IsErrDoesNotExist(err) {
 			return err
 		}
