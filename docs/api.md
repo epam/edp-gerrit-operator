@@ -734,6 +734,11 @@ GerritProjectAccessStatus defines the observed state of GerritProjectAccess.
 
 
 GerritProject is the Schema for the gerrit project API.
+The project sync creates a GerritProject for each Gerrit project of the type CODE that has none. It sets
+the label app.edp.epam.com/created-by=gerrit-project-sync. When the project of a GerritProject with this
+label does not exist in Gerrit, the operator does not create the project, and the next project sync
+removes the GerritProject. Remove the label to keep the GerritProject and to let the operator create the
+project.
 
 <table>
     <thead>
