@@ -1,0 +1,29 @@
+with-expecter: False
+issue-845-fix: True
+resolve-type-alias: False
+mockname: "{{.InterfaceName}}"
+filename: "mock_{{.InterfaceName | snakecase}}.go"
+outpkg: mock
+packages:
+  github.com/epam/edp-gerrit-operator/v2/controllers/merge_request:
+    interfaces:
+      GitClient:
+        config:
+          dir: mock/gerrit
+  github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit:
+    interfaces:
+      ClientInterface:
+        config:
+          dir: pkg/client/gerrit/mocks
+          filename: client_interface_mock.go
+          outpkg: mocks
+  github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit:
+    interfaces:
+      Interface:
+        config:
+          dir: mock/gerrit
+  github.com/epam/edp-gerrit-operator/v2/pkg/service/platform:
+    interfaces:
+      PlatformService:
+        config:
+          dir: mock/platform

@@ -40,10 +40,15 @@ options:
       test: Testing
 
   header:
-    pattern: "^(feat|fix|docs|style|refactor|test|chore)+!?:\\s(.*)$"
+    pattern: "^(?:[A-Z]+-\\d+:\\s+)?(feat|fix|docs|style|refactor|test|chore)(?:\\([^)]*\\))?!?:\\s(.*)$"
     pattern_maps:
       - Type
       - Subject
+
+  # A line with this prefix and a digit ends a note. Without a prefix, each digit ends a note.
+  issues:
+    prefix:
+      - "Jira: EPMDEDP-"
 
   notes:
     keywords:

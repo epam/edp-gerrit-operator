@@ -2,6 +2,7 @@ package helper
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,18 +16,12 @@ func TestFileExists(t *testing.T) {
 		t.Fatal("file is not exists")
 	}
 
-	fp, err := os.Create("/tmp/test")
-	require.NoError(t, err)
+	filePath := filepath.Join(t.TempDir(), "test")
+	require.NoError(t, os.WriteFile(filePath, nil, 0o600))
 
-	err = fp.Close()
-	require.NoError(t, err)
-
-	if !fileExists("/tmp/test") {
+	if !fileExists(filePath) {
 		t.Fatal("file exists")
 	}
-
-	err = os.Remove("/tmp/test")
-	assert.NoError(t, err)
 }
 
 func TestGetExecutableFilePath(t *testing.T) {

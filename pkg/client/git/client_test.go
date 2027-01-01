@@ -18,21 +18,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const (
-	tmpDir      = "/tmp/git_client_test"
-	projectsDir = tmpDir + "/local"
-)
-
 func TestClient_Clone_Failure(t *testing.T) {
-	cl := New("gerrit base url", tmpDir, "admin", "admin")
+	cl := New("gerrit base url", t.TempDir(), "admin", "admin")
 	_, err := cl.Clone("random")
 	assert.Error(t, err)
 }
 
 func TestClient_SetProjectUser(t *testing.T) {
-	defer removeAllWithErrCapture(t)
-
-	createFakeProject("test-user-repo", t)
+	tmpDir := createFakeProject("test-user-repo", t)
 
 	cl := New("base", tmpDir, "admin", "admin")
 	err := cl.SetProjectUser("test-user-repo", &User{Name: "foo", Email: "bar"})
@@ -40,9 +33,7 @@ func TestClient_SetProjectUser(t *testing.T) {
 }
 
 func TestClient_SetProjectUserFailure(t *testing.T) {
-	defer removeAllWithErrCapture(t)
-
-	createFakeProject("test-user-repo", t)
+	tmpDir := createFakeProject("test-user-repo", t)
 
 	cl := New("base", tmpDir, "admin", "admin")
 	err := cl.SetProjectUser("test-user-repo1", &User{Name: "foo", Email: "bar"})
@@ -50,10 +41,8 @@ func TestClient_SetProjectUserFailure(t *testing.T) {
 	assert.EqualError(t, err, "unable to open repository: repository does not exist")
 }
 
-func createFakeProject(name string, t *testing.T) {
-	err := os.MkdirAll(projectsDir, 0o777)
-	assert.NoError(t, err)
-
+func createFakeProject(name string, t *testing.T) string {
+	tmpDir := t.TempDir()
 	cloneRepo := path.Join(tmpDir, name)
 	repo, err := git.PlainInit(cloneRepo, false)
 	assert.NoError(t, err)
@@ -89,19 +78,16 @@ func createFakeProject(name string, t *testing.T) {
 
 	bts, err := cmd.CombinedOutput()
 	assert.NoError(t, err, string(bts))
+
+	return tmpDir
 }
 
 func TestClient_Clone(t *testing.T) {
-	defer removeAllWithErrCapture(t)
+	tmpDir := createFakeProject("test-clone", t)
 
-	createFakeProject("test-clone", t)
+	cl := New(tmpDir, t.TempDir(), "admin", "admin")
 
-	cl := New(tmpDir, projectsDir, "admin", "admin")
-
-	clonePath, err := cl.Clone("test-clone")
-	assert.NoError(t, err)
-
-	err = os.RemoveAll(clonePath)
+	_, err := cl.Clone("test-clone")
 	assert.NoError(t, err)
 }
 
@@ -194,11 +180,9 @@ func TestClient_CloneAndPush_BaseURL(t *testing.T) {
 }
 
 func TestClient_Merge(t *testing.T) {
-	defer removeAllWithErrCapture(t)
-
 	projectName := "test-merge"
 
-	createFakeProject(projectName, t)
+	tmpDir := createFakeProject(projectName, t)
 
 	cmd := exec.Command("git", "branch", "demo")
 	cmd.Dir = path.Join(tmpDir, projectName)
@@ -211,7 +195,7 @@ func TestClient_Merge(t *testing.T) {
 }
 
 func TestClient_Merge_Failure(t *testing.T) {
-	cl := New(tmpDir, tmpDir, "admin", "admin")
+	cl := New(t.TempDir(), t.TempDir(), "admin", "admin")
 	err := cl.Merge("test", "demo", "master")
 	assert.Error(t, err)
 }
@@ -230,9 +214,7 @@ func TestClient_GenerateChangeID(t *testing.T) {
 }
 
 func TestClient_SetFileContents(t *testing.T) {
-	defer removeAllWithErrCapture(t)
-
-	createFakeProject("demo", t)
+	tmpDir := createFakeProject("demo", t)
 
 	cl := New(tmpDir, tmpDir, "admin", "admin")
 	err := cl.SetFileContents("demo", "test.txt", "test")
@@ -243,9 +225,7 @@ func TestClient_SetFileContents(t *testing.T) {
 }
 
 func TestClient_Commit(t *testing.T) {
-	defer removeAllWithErrCapture(t)
-
-	createFakeProject("demo", t)
+	tmpDir := createFakeProject("demo", t)
 
 	cl := New(tmpDir, tmpDir, "admin", "admin")
 	err := cl.SetFileContents("demo", "kwest.txt", "kwest")
@@ -265,9 +245,7 @@ func TestClient_Commit(t *testing.T) {
 }
 
 func TestClient_CheckoutBranch(t *testing.T) {
-	defer removeAllWithErrCapture(t)
-
-	createFakeProject("demo", t)
+	tmpDir := createFakeProject("demo", t)
 
 	cmd := exec.Command("git", "branch", "test-checkout")
 	cmd.Dir = path.Join(tmpDir, "demo")
@@ -286,18 +264,11 @@ func TestClient_CheckoutBranch(t *testing.T) {
 }
 
 func TestClient_Push(t *testing.T) {
-	defer removeAllWithErrCapture(t)
-
-	createFakeProject("demo", t)
+	tmpDir := createFakeProject("demo", t)
 
 	cl := New(tmpDir, tmpDir, "admin", "admin")
 	_, err := cl.Push("demo", "origin", "HEAD:refs/for/master")
 	assert.EqualError(t, err, "unable to create new remote: unable to get origin remote: remote not found")
-}
-
-func removeAllWithErrCapture(t *testing.T) {
-	err := os.RemoveAll(tmpDir)
-	require.NoError(t, err)
 }
 
 func TestClient_RemoveFile(t *testing.T) {
