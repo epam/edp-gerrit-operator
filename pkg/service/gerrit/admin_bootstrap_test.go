@@ -1,6 +1,7 @@
 package gerrit
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -56,7 +57,7 @@ func TestComponentService_Configure_AdminPasswordOfNewGerrit(t *testing.T) {
 	onInitAdminUser(gc, nil)
 	onReplacePassword(gc, nil)
 
-	require.NoError(t, svc.Configure(CreateGerritInstance()))
+	require.NoError(t, svc.Configure(context.Background(), configuredGerrit()))
 
 	gc.AssertNumberOfCalls(t, "InitAdminUser", 1)
 	gc.AssertNumberOfCalls(t, "ReplacePassword", 2)
@@ -66,7 +67,7 @@ func TestComponentService_Configure_AdminPasswordAfterInterruptedBootstrap(t *te
 	svc, gc := newBootstrapEnv(t, http.StatusUnauthorized)
 	onReplacePassword(gc, nil)
 
-	require.NoError(t, svc.Configure(CreateGerritInstance()))
+	require.NoError(t, svc.Configure(context.Background(), configuredGerrit()))
 
 	gc.AssertNotCalled(t, "InitAdminUser", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
@@ -74,7 +75,7 @@ func TestComponentService_Configure_AdminPasswordAfterInterruptedBootstrap(t *te
 func TestComponentService_Configure_NoBootstrapWithValidAdminPassword(t *testing.T) {
 	svc, gc := newBootstrapEnv(t, http.StatusOK)
 
-	require.NoError(t, svc.Configure(CreateGerritInstance()))
+	require.NoError(t, svc.Configure(context.Background(), configuredGerrit()))
 
 	gc.AssertNotCalled(t, "InitAdminUser", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	gc.AssertNotCalled(t, "ReplacePassword", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
@@ -126,7 +127,7 @@ func TestComponentService_Configure_AdminPasswordError(t *testing.T) {
 			svc, gc := newBootstrapEnv(t, http.StatusUnauthorized)
 			tt.setUp(gc)
 
-			err := svc.Configure(CreateGerritInstance())
+			err := svc.Configure(context.Background(), configuredGerrit())
 			require.ErrorIs(t, err, tt.wantErr)
 
 			assert.NotContains(t, err.Error(), testStoredPassword)

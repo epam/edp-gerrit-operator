@@ -295,7 +295,7 @@ func TestReconcileGerrit_Reconcile_ConfigureErr(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
-	serviceMock.On("Configure", instance).Return(errTest)
+	serviceMock.On("Configure", mock.Anything, instance).Return(errTest)
 
 	rg := ReconcileGerrit{
 		client:  &mc,
@@ -327,7 +327,7 @@ func TestReconcileGerrit_Reconcile_IsDeploymentReadyErr(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil).Once()
-	serviceMock.On("Configure", instance).Return(nil)
+	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("IsDeploymentReady", instance).Return(true, errTest)
 
 	log := commonmock.NewLogr()
@@ -366,7 +366,7 @@ func TestReconcileGerrit_Reconcile_IsDeploymentReadyFalse(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil).Once()
-	serviceMock.On("Configure", instance).Return(nil)
+	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("IsDeploymentReady", instance).Return(false, nil)
 
 	log := commonmock.NewLogr()
@@ -408,7 +408,7 @@ func TestReconcileGerrit_Reconcile_ExposeConfigurationErr(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil).Once()
-	serviceMock.On("Configure", instance).Return(nil)
+	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, errTest)
 
@@ -447,7 +447,7 @@ func TestReconcileGerrit_Reconcile_UpdateStatusExposeStartErr(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
-	serviceMock.On("Configure", instance).Return(nil)
+	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
 
 	log := commonmock.NewLogr()
@@ -486,7 +486,7 @@ func TestReconcileGerrit_Reconcile_UpdateStatusExposeFinishErr(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
-	serviceMock.On("Configure", instance).Return(nil)
+	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
 
 	log := commonmock.NewLogr()
@@ -529,7 +529,7 @@ func TestReconcileGerrit_Reconcile_UpdateAvailableStatusErr(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
-	serviceMock.On("Configure", instance).Return(nil)
+	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
 
 	log := commonmock.NewLogr()
@@ -567,7 +567,7 @@ func TestReconcileGerrit_Reconcile_Valid(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
-	serviceMock.On("Configure", instance).Return(nil)
+	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
 
 	rg := ReconcileGerrit{
@@ -661,7 +661,7 @@ func TestReconcileGerrit_Reconcile_ConfigureUserNotFound(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
-	serviceMock.On("Configure", instance).
+	serviceMock.On("Configure", mock.Anything, instance).
 		Return(gerritService.UserNotFoundError("user not found"))
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
 
@@ -691,7 +691,7 @@ func TestReconcileGerrit_Reconcile_UpdateStatusConfiguredErr(t *testing.T) {
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
-	serviceMock.On("Configure", instance).Return(nil)
+	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
@@ -725,7 +725,7 @@ func TestReconcileGerrit_Reconcile_UpdateStatusExposeStartFromConfiguredErr(t *t
 
 	serviceMock := gmock.Interface{}
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
-	serviceMock.On("Configure", instance).Return(nil)
+	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{

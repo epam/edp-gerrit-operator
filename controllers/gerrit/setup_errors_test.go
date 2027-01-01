@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 	pmock "github.com/epam/edp-gerrit-operator/v2/mock/platform"
 	gerritService "github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit"
 )
@@ -62,6 +63,13 @@ func TestReconcileGerrit_Reconcile_SetupDidNotRun(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 
 			assert.NotContains(t, err.Error(), "stored-value")
+
+			stored := &gerritApi.Gerrit{}
+			require.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(instance), stored))
+			assert.Equal(t, StatusReady, stored.Status.Status)
+			assert.Contains(t, stored.Status.Error, tt.wantErr)
+			assert.NotContains(t, stored.Status.Error, "stored-value")
+
 			ps.AssertNumberOfCalls(t, "CreateSecret", 1)
 			ps.AssertCalled(t, "CreateSecret", mock.Anything, instance.Name+"-admin-password", mock.Anything, mock.Anything)
 		})

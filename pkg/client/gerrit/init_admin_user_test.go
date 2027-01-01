@@ -46,7 +46,7 @@ func (p localPod) ExecInPod(_, _ string, command []string) (stdout, stderr io.Re
 // command keeps the Git configuration and the Git variables of the host away from the test.
 func (p localPod) command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + p.root, "GIT_CONFIG_NOSYSTEM=1"}
+	cmd.Env = []string{"PATH=" + filepath.Join(p.root, "bin") + ":" + os.Getenv("PATH"), "HOME=" + p.root, "GIT_CONFIG_NOSYSTEM=1"}
 
 	return cmd
 }

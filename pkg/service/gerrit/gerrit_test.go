@@ -126,7 +126,7 @@ func TestComponentService_Configure_CreateSecretErr(t *testing.T) {
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
 	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(errTest)
 
-	err := CS.Configure(instance)
+	err := CS.Configure(context.Background(), instance)
 	assert.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
 }
@@ -149,7 +149,7 @@ func TestComponentService_Configure_GetPodsErr(t *testing.T) {
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
 	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, errTest)
 
-	err := CS.Configure(instance)
+	err := CS.Configure(context.Background(), instance)
 	assert.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
 	assert.Contains(t, err.Error(), "unable to determine Gerrit pod name")
@@ -177,7 +177,7 @@ func TestComponentService_Configure_CheckCredentialsErr(t *testing.T) {
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
 	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, nil)
 
-	err := CS.Configure(instance)
+	err := CS.Configure(context.Background(), instance)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "Unable to verify Gerrit credentials")
 }
@@ -290,10 +290,9 @@ func TestComponentService_ExposeConfiguration_GetSecretErr(t *testing.T) {
 }
 
 func TestComponentService_Configure_CreateGroups(t *testing.T) {
-	instance := CreateGerritInstance()
+	kc, instance := storeGerrit(t, CreateGerritInstance())
 	gerritClient := gerritClientMocks.ClientInterface{}
 	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
 	ks := &runtime.Scheme{}
 	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks, gerritClient: &gerritClient}
 	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
@@ -320,7 +319,7 @@ func TestComponentService_Configure_CreateGroups(t *testing.T) {
 	gerritClient.On("InitAllProjects",
 		mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
-	err := CS.Configure(instance)
+	err := CS.Configure(context.Background(), instance)
 	assert.NoError(t, err)
 
 	ps.AssertExpectations(t)

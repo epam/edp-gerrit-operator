@@ -121,7 +121,9 @@ func TestComponentService_Configure_Errors(t *testing.T) {
 			ps.On("ExecInPod", mock.Anything, mock.Anything, mock.Anything).Return(strings.NewReader(""), nil, nil)
 			gc.On("CreateGroup", mock.Anything, mock.Anything, mock.Anything).Return(nil, nil)
 
-			err := ComponentService{PlatformService: ps, gerritClient: gc}.Configure(CreateGerritInstance())
+			cl, instance := storeGerrit(t, CreateGerritInstance())
+
+			err := ComponentService{PlatformService: ps, gerritClient: gc, client: cl}.Configure(context.Background(), instance)
 			require.ErrorIs(t, err, assert.AnError)
 			assert.ErrorContains(t, err, tt.wantErr)
 			assert.NotContains(t, err.Error(), testStoredPassword)

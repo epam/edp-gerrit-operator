@@ -1,6 +1,7 @@
 package gerrit
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -100,7 +101,7 @@ func TestComponentService_Configure_SiteOwner(t *testing.T) {
 			gc := &gerritClientMocks.ClientInterface{}
 			expectConfigure(ps, gc)
 
-			err := ComponentService{PlatformService: ps, gerritClient: gc}.Configure(CreateGerritInstance())
+			err := ComponentService{PlatformService: ps, gerritClient: gc}.Configure(context.Background(), configuredGerrit())
 
 			ps.AssertNumberOfCalls(t, "ExecInPod", tt.wantCommands)
 
@@ -131,7 +132,7 @@ func TestComponentService_Configure_EndedPods(t *testing.T) {
 	gc := &gerritClientMocks.ClientInterface{}
 	expectConfigure(ps, gc)
 
-	require.NoError(t, ComponentService{PlatformService: ps, gerritClient: gc}.Configure(CreateGerritInstance()))
+	require.NoError(t, ComponentService{PlatformService: ps, gerritClient: gc}.Configure(context.Background(), configuredGerrit()))
 
 	ps.AssertNumberOfCalls(t, "ExecInPod", 1)
 }

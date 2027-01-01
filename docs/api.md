@@ -1011,10 +1011,30 @@ GerritStatus defines the observed state of Gerrit.
         </td>
         <td>true</td>
       </tr><tr>
+        <td><b>allProjectsSetup</b></td>
+        <td>enum</td>
+        <td>
+          AllProjectsSetup is the state of the setup of the All-Projects project: its groups, access rules and webhooks.
+pending: the setup started and did not end. The operator runs it again at each reconcile.
+complete: the setup ended, or Gerrit had its default groups before the operator wrote this field.
+A complete setup runs again only for a Gerrit with new data.<br/>
+          <br/>
+            <i>Enum</i>: pending, complete<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>available</b></td>
         <td>boolean</td>
         <td>
           <br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>error</b></td>
+        <td>string</td>
+        <td>
+          Error is the text of the last failure of the setup or of the step that exposes the configuration.
+It is empty after a reconcile with no failure.<br/>
         </td>
         <td>false</td>
       </tr><tr>

@@ -44,7 +44,7 @@ const (
 // Interface expresses behavior of the Gerrit EDP Component.
 type Interface interface {
 	IsDeploymentReady(instance *gerritApi.Gerrit) (bool, error)
-	Configure(instance *gerritApi.Gerrit) error
+	Configure(ctx context.Context, instance *gerritApi.Gerrit) error
 	ExposeConfiguration(ctx context.Context, instance *gerritApi.Gerrit) (*gerritApi.Gerrit, error)
 	GetRestClient(gerritInstance *gerritApi.Gerrit) (gerritClient.ClientInterface, error)
 	GetGitClient(ctx context.Context, child Child, workDir string) (*git.Client, error)
@@ -59,6 +59,20 @@ func (e UserNotFoundError) Error() string {
 func IsErrUserNotFound(err error) bool {
 	var notFoundError UserNotFoundError
 	return errors.As(err, &notFoundError)
+}
+
+type gerritGroup struct {
+	name        string
+	description string
+}
+
+func defaultGroups() []gerritGroup {
+	return []gerritGroup{
+		{name: spec.GerritCIToolsGroupName, description: spec.GerritCIToolsGroupDescription},
+		{name: spec.GerritProjectBootstrappersGroupName, description: spec.GerritProjectBootstrappersGroupDescription},
+		{name: spec.GerritProjectDevelopersGroupName, description: spec.GerritProjectDevelopersGroupNameDescription},
+		{name: spec.GerritReadOnlyGroupName},
+	}
 }
 
 // ComponentService implements gerrit.Interface.
@@ -101,7 +115,7 @@ func (s ComponentService) IsDeploymentReady(instance *gerritApi.Gerrit) (bool, e
 }
 
 // Configure contains logic related to self configuration of the Gerrit EDP Component.
-func (s ComponentService) Configure(instance *gerritApi.Gerrit) error {
+func (s ComponentService) Configure(ctx context.Context, instance *gerritApi.Gerrit) error {
 	executableFilePath, err := platformHelper.GetExecutableFilePath()
 	if err != nil {
 		return errors.Wrap(err, "unable to get executable file path")
@@ -156,7 +170,13 @@ func (s ComponentService) Configure(instance *gerritApi.Gerrit) error {
 		return fmt.Errorf("failed to check credentials in Gerrit: status %d", status)
 	}
 
-	if status == http.StatusUnauthorized {
+	err = s.correctSiteOwner(instance.Namespace, podName)
+	if err != nil {
+		return fmt.Errorf("failed to correct the owner of the Gerrit site: %w", err)
+	}
+
+	newGerrit := status == http.StatusUnauthorized
+	if newGerrit {
 		err = s.bootstrapAdminPassword(instance, gerritApiUrl, gerritAdminPassword, gerritScriptsPath, podName)
 		if err != nil {
 			return fmt.Errorf("failed to set Gerrit admin password for %s/%s: %w",
@@ -164,52 +184,99 @@ func (s ComponentService) Configure(instance *gerritApi.Gerrit) error {
 		}
 	}
 
-	err = s.correctSiteOwner(instance.Namespace, podName)
+	return s.setUpAllProjects(ctx, instance, newGerrit, gerritScriptsPath, podName)
+}
+
+func (s ComponentService) setUpAllProjects(
+	ctx context.Context,
+	instance *gerritApi.Gerrit,
+	newGerrit bool,
+	gerritScriptsPath, podName string,
+) error {
+	groups := defaultGroups()
+	absent := make([]gerritGroup, 0, len(groups))
+
+	for _, group := range groups {
+		exists, err := s.gerritClient.GroupExists(group.name)
+		if err != nil {
+			return fmt.Errorf("failed to check Gerrit group %q: %w", group.name, err)
+		}
+
+		if !exists {
+			absent = append(absent, group)
+		}
+	}
+
+	// A Gerrit with a group after the first one is configured, also when the instance has no state:
+	// operators that do not write the state create the groups in the same order.
+	// The setup must not run there, because it overwrites project.config.
+	configured := slices.ContainsFunc(groups[1:], func(group gerritGroup) bool {
+		return !slices.Contains(absent, group)
+	})
+	if newGerrit {
+		// A GerritGroup resource can create some of the groups before the setup starts.
+		configured = len(absent) == 0
+	}
+
+	runSetup := instance.Status.AllProjectsSetup == gerritApi.AllProjectsSetupPending || !configured
+
+	state := gerritApi.AllProjectsSetupComplete
+	if runSetup {
+		state = gerritApi.AllProjectsSetupPending
+	}
+
+	// A pending state is stored again: the instance comes from the cache, and the lock refuses an outdated one.
+	if runSetup || instance.Status.AllProjectsSetup != state {
+		err := s.storeAllProjectsSetup(ctx, instance, state, client.MergeFromWithOptimisticLock{})
+		if err != nil {
+			return err
+		}
+	}
+
+	if instance.Status.AllProjectsSetup != state {
+		err := errors.New("the CRD of Gerrit has no field status.allProjectsSetup: replace the CRD")
+		if runSetup {
+			// Without a stored state, the next reconcile takes the new groups for a configured Gerrit.
+			return err
+		}
+
+		log.Error(err, "the state of the All-Projects setup is not stored", "gerrit", instance.Name)
+	}
+
+	for _, group := range absent {
+		_, err := s.gerritClient.CreateGroup(group.name, group.description, true)
+		if err != nil && !gerritClient.IsErrAlreadyExists(err) {
+			return fmt.Errorf("failed to create Gerrit group %q: %w", group.name, err)
+		}
+	}
+
+	if !runSetup {
+		return nil
+	}
+
+	err := s.gerritClient.InitAllProjects(instance, s.PlatformService, gerritScriptsPath, podName)
 	if err != nil {
-		return fmt.Errorf("failed to correct the owner of the Gerrit site: %w", err)
+		return fmt.Errorf("failed to initialize Gerrit All-Projects project: %w", err)
 	}
 
-	ciToolsExists, err := s.gerritClient.GroupExists(spec.GerritCIToolsGroupName)
+	return s.storeAllProjectsSetup(ctx, instance, gerritApi.AllProjectsSetupComplete)
+}
+
+func (s ComponentService) storeAllProjectsSetup(
+	ctx context.Context,
+	instance *gerritApi.Gerrit,
+	state gerritApi.AllProjectsSetupState,
+	opts ...client.MergeFromOption,
+) error {
+	updated := instance.DeepCopy()
+	updated.Status.AllProjectsSetup = state
+
+	err := s.client.Status().Patch(ctx, updated, client.MergeFromWithOptions(instance, opts...))
 	if err != nil {
-		return fmt.Errorf("failed to check Gerrit group %q: %w", spec.GerritCIToolsGroupName, err)
+		return fmt.Errorf("failed to store the state %q of the All-Projects setup: %w", state, err)
 	}
 
-	projectBootstrappersExists, err := s.gerritClient.GroupExists(spec.GerritProjectBootstrappersGroupName)
-	if err != nil {
-		return fmt.Errorf("failed to check Gerrit group %q: %w", spec.GerritProjectBootstrappersGroupName, err)
-	}
-
-	if !ciToolsExists || !projectBootstrappersExists {
-		const errTemplate = "failed to create Gerrit group %q: %w"
-
-		_, err = s.gerritClient.CreateGroup(spec.GerritCIToolsGroupName, spec.GerritCIToolsGroupDescription,
-			true)
-		if err != nil {
-			return fmt.Errorf(errTemplate, spec.GerritCIToolsGroupName, err)
-		}
-
-		_, err = s.gerritClient.CreateGroup(spec.GerritProjectBootstrappersGroupName,
-			spec.GerritProjectBootstrappersGroupDescription, true)
-		if err != nil {
-			return fmt.Errorf(errTemplate, spec.GerritProjectBootstrappersGroupName, err)
-		}
-
-		_, err = s.gerritClient.CreateGroup(spec.GerritProjectDevelopersGroupName,
-			spec.GerritProjectDevelopersGroupNameDescription, true)
-		if err != nil {
-			return fmt.Errorf(errTemplate, spec.GerritProjectDevelopersGroupName, err)
-		}
-
-		_, err = s.gerritClient.CreateGroup(spec.GerritReadOnlyGroupName, "", true)
-		if err != nil {
-			return fmt.Errorf(errTemplate, spec.GerritReadOnlyGroupName, err)
-		}
-
-		err = s.gerritClient.InitAllProjects(instance, s.PlatformService, gerritScriptsPath, podName)
-		if err != nil {
-			return errors.Wrapf(err, "failed to initialize Gerrit All-Projects project")
-		}
-	}
+	updated.DeepCopyInto(instance)
 
 	return nil
 }
