@@ -3,13 +3,16 @@ package gerrit
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/dchest/uniuri"
 	"github.com/pkg/errors"
+	coreV1Api "k8s.io/api/core/v1"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -134,12 +137,10 @@ func (s ComponentService) Configure(instance *gerritApi.Gerrit) error {
 		return errors.Wrapf(err, "failed to get Gerrit admin password from secret for %s/%s", instance.Namespace, instance.Name)
 	}
 
-	podList, err := s.PlatformService.GetPods(instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name})
-	if err != nil || len(podList.Items) != 1 {
-		return errors.Wrapf(err, "unable to determine Gerrit pod name: %v", len(podList.Items))
+	podName, err := s.getGerritPodName(instance)
+	if err != nil {
+		return fmt.Errorf("unable to determine Gerrit pod name: %w", err)
 	}
-
-	podName := podList.Items[0].Name
 
 	err = s.gerritClient.InitNewRestClient(instance, gerritApiUrl, spec.GerritDefaultAdminUser, gerritAdminPassword)
 	if err != nil {
@@ -147,8 +148,12 @@ func (s ComponentService) Configure(instance *gerritApi.Gerrit) error {
 	}
 
 	status, err := s.gerritClient.CheckCredentials()
-	if (status != http.StatusUnauthorized && status >= http.StatusBadRequest && status <= http.StatusHTTPVersionNotSupported) || err != nil {
-		return errors.Wrap(err, "failed to check credentials in Gerrit")
+	if err != nil {
+		return fmt.Errorf("failed to check credentials in Gerrit: %w", err)
+	}
+
+	if status != http.StatusUnauthorized && status >= http.StatusBadRequest && status <= http.StatusHTTPVersionNotSupported {
+		return fmt.Errorf("failed to check credentials in Gerrit: status %d", status)
 	}
 
 	if status == http.StatusUnauthorized {
@@ -159,11 +164,9 @@ func (s ComponentService) Configure(instance *gerritApi.Gerrit) error {
 		}
 	}
 
-	command := []string{"/bin/sh", "-c", "chown -R gerrit2:gerrit2 /var/gerrit/review_site"}
-
-	_, _, err = s.PlatformService.ExecInPod(instance.Namespace, podName, command)
+	err = s.correctSiteOwner(instance.Namespace, podName)
 	if err != nil {
-		return fmt.Errorf("failed to exec command %q in a pod %q: %w", strings.Join(command, " "), podName, err)
+		return fmt.Errorf("failed to correct the owner of the Gerrit site: %w", err)
 	}
 
 	ciToolsExists, err := s.gerritClient.GroupExists(spec.GerritCIToolsGroupName)
@@ -349,6 +352,26 @@ func (s ComponentService) getGerritAdminPassword(instance *gerritApi.Gerrit) (st
 	return string(gerritAdminCredentials[password]), nil
 }
 
+func (s ComponentService) getGerritPodName(instance *gerritApi.Gerrit) (string, error) {
+	selector := "app=" + instance.Name
+
+	podList, err := s.PlatformService.GetPods(instance.Namespace, &metaV1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return "", err
+	}
+
+	// An evicted pod stays in the list after its replacement runs.
+	pods := slices.DeleteFunc(podList.Items, func(pod coreV1Api.Pod) bool {
+		return pod.Status.Phase == coreV1Api.PodFailed || pod.Status.Phase == coreV1Api.PodSucceeded
+	})
+
+	if len(pods) != 1 {
+		return "", fmt.Errorf("found %d pods with the label %s, expected 1", len(pods), selector)
+	}
+
+	return pods[0].Name, nil
+}
+
 // bootstrapAdminPassword replaces the initial admin password with adminPassword.
 // It creates the admin account first if Gerrit refuses the initial password.
 func (s ComponentService) bootstrapAdminPassword(
@@ -377,6 +400,40 @@ func (s ComponentService) bootstrapAdminPassword(
 	}
 
 	return err
+}
+
+// correctSiteOwner changes the owner of the site only when a file has a wrong owner:
+// the change goes over all Gerrit data.
+func (s ComponentService) correctSiteOwner(podNamespace, podName string) error {
+	wrongOwner, err := s.execInPod(podNamespace, podName,
+		`find /var/gerrit/review_site \( ! -user gerrit2 -o ! -group gerrit2 \) -print -quit`)
+	if err != nil {
+		return err
+	}
+
+	if wrongOwner == "" {
+		return nil
+	}
+
+	log.Info("changing the owner of the Gerrit site", "first file with a wrong owner", wrongOwner)
+
+	_, err = s.execInPod(podNamespace, podName, "chown -R gerrit2:gerrit2 /var/gerrit/review_site")
+
+	return err
+}
+
+func (s ComponentService) execInPod(podNamespace, podName, command string) (string, error) {
+	stdout, _, err := s.PlatformService.ExecInPod(podNamespace, podName, []string{"/bin/sh", "-c", command})
+	if err != nil {
+		return "", fmt.Errorf("failed to exec command %q in a pod %q: %w", command, podName, err)
+	}
+
+	output, err := io.ReadAll(stdout)
+	if err != nil {
+		return "", fmt.Errorf("failed to read the output of command %q in a pod %q: %w", command, podName, err)
+	}
+
+	return strings.TrimSpace(string(output)), nil
 }
 
 // setAnnotation add key:value to current resource annotation.

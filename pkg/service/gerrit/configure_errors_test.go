@@ -2,13 +2,12 @@ package gerrit
 
 import (
 	"context"
-	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	coreV1Api "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -118,16 +117,8 @@ func TestComponentService_Configure_Errors(t *testing.T) {
 			ps := &pmock.PlatformService{}
 			gc := &gerritClientMocks.ClientInterface{}
 			tt.fail(ps, gc)
-
-			ps.On("GetExternalEndpoint", mock.Anything, mock.Anything).Return("", "", nil)
-			ps.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
-			ps.On("GetSecretData", mock.Anything, mock.Anything).
-				Return(map[string][]byte{password: []byte(testStoredPassword)}, nil)
-			ps.On("GetPods", mock.Anything, mock.Anything).Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, 1)}, nil)
-			ps.On("ExecInPod", mock.Anything, mock.Anything, mock.Anything).Return(nil, nil, nil)
-			gc.On("InitNewRestClient", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
-			gc.On("CheckCredentials").Return(http.StatusOK, nil)
-			gc.On("GroupExists", mock.Anything).Return(true, nil)
+			expectConfigure(ps, gc)
+			ps.On("ExecInPod", mock.Anything, mock.Anything, mock.Anything).Return(strings.NewReader(""), nil, nil)
 			gc.On("CreateGroup", mock.Anything, mock.Anything, mock.Anything).Return(nil, nil)
 
 			err := ComponentService{PlatformService: ps, gerritClient: gc}.Configure(CreateGerritInstance())

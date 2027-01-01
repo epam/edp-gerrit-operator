@@ -2,12 +2,14 @@ package gerrit
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -388,6 +390,40 @@ func TestClient_InitAllProjects_Error(t *testing.T) {
 			assert.Len(t, server.calls, tt.wantCalls)
 		})
 	}
+}
+
+func TestClient_InitAllProjects_NoGerritConfig(t *testing.T) {
+	server := newFakeGerrit(t, nil)
+	scriptsDir := newScriptsDir(t)
+	require.NoError(t, os.Remove(filepath.Join(scriptsDir, "..", "gerrit.config")))
+
+	err := server.client().InitAllProjects(&gerritApi.Gerrit{}, newExecMock(server), scriptsDir, "pod")
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	assert.ErrorContains(t, err, "Failed to read gerrit.config")
+	assert.NotContains(t, err.Error(), "init-all-projects.sh")
+	assert.Empty(t, server.calls)
+}
+
+// A Gerrit that does not answer must not block a reconcile worker.
+func TestClient_Timeout(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+
+	cl := &Client{}
+	require.NoError(t, cl.InitNewRestClient(&gerritApi.Gerrit{}, server.URL+"/a/", testUser, testUserPass))
+	require.Equal(t, time.Minute, cl.resty.GetClient().Timeout)
+
+	cl.resty.SetTimeout(50 * time.Millisecond)
+
+	_, err := cl.CheckCredentials()
+
+	var timeoutErr net.Error
+	require.ErrorAs(t, err, &timeoutErr)
+	assert.True(t, timeoutErr.Timeout())
+	assert.NotContains(t, err.Error(), testUserPass)
 }
 
 func TestClient_ConnectionError(t *testing.T) {
