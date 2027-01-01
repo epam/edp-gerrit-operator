@@ -42,7 +42,7 @@ func (gc *Client) AddAccessRights(projectName string, permissions []AccessInfo) 
 	addRequest := map[string]map[string]reference{"add": accessInfo}
 
 	rsp, err := gc.resty.R().SetBody(addRequest).SetHeader(contentType, applicationJson).
-		Post(fmt.Sprintf("/projects/%s/access", projectName))
+		Post(fmt.Sprintf("/projects/%s/access", escapeName(projectName)))
 
 	return parseRestyResponse(rsp, err)
 }
@@ -52,7 +52,7 @@ func (gc *Client) UpdateAccessRights(projectName string, permissions []AccessInf
 	addRequest := map[string]map[string]reference{"add": accessInfo, "remove": accessInfo}
 
 	rsp, err := gc.resty.R().SetBody(addRequest).SetHeader(contentType, applicationJson).
-		Post(fmt.Sprintf("/projects/%s/access", projectName))
+		Post(fmt.Sprintf("/projects/%s/access", escapeName(projectName)))
 
 	return parseRestyResponse(rsp, err)
 }
@@ -62,7 +62,7 @@ func (gc *Client) DeleteAccessRights(projectName string, permissions []AccessInf
 	addRequest := map[string]map[string]reference{"remove": accessInfo}
 
 	rsp, err := gc.resty.R().SetBody(addRequest).SetHeader(contentType, applicationJson).
-		Post(fmt.Sprintf("/projects/%s/access", projectName))
+		Post(fmt.Sprintf("/projects/%s/access", escapeName(projectName)))
 
 	return parseRestyResponse(rsp, err)
 }
@@ -105,7 +105,7 @@ func (gc *Client) SetProjectParent(projectName, parentName string) error {
 	rsp, err := gc.resty.R().SetBody(map[string]string{
 		"parent": parentName,
 	}).SetHeader(contentType, applicationJson).
-		Put(fmt.Sprintf("/projects/%s/parent", projectName))
+		Put(fmt.Sprintf("/projects/%s/parent", escapeName(projectName)))
 
 	return parseRestyResponse(rsp, err)
 }

@@ -98,6 +98,10 @@ func groupAnswer(id string) answer {
 	return answer{status: http.StatusOK, body: ")]}'\n{\"id\":\"" + id + "\"}"}
 }
 
+func memberAnswer(status int) answer {
+	return answer{status: status, body: ")]}'\n{\"_account_id\":1000096}"}
+}
+
 func TestClient_CreateUser(t *testing.T) {
 	server := newFakeGerrit(t, map[string]answer{createUserCall: {status: http.StatusCreated}})
 
@@ -246,7 +250,7 @@ func TestClient_AddUserToGroups(t *testing.T) {
 			name: "new member",
 			answers: map[string]answer{
 				getBootstrappers: groupAnswer(uuid),
-				addBootstrappers: {status: http.StatusCreated},
+				addBootstrappers: memberAnswer(http.StatusCreated),
 			},
 			wantCalls: []string{getBootstrappers, addBootstrappers},
 		},
@@ -254,7 +258,7 @@ func TestClient_AddUserToGroups(t *testing.T) {
 			name: "member already",
 			answers: map[string]answer{
 				getBootstrappers: groupAnswer(uuid),
-				addBootstrappers: {status: http.StatusOK},
+				addBootstrappers: memberAnswer(http.StatusOK),
 			},
 			wantCalls: []string{getBootstrappers, addBootstrappers},
 		},

@@ -124,17 +124,7 @@ func GetInstanceOwner(ctx context.Context, k8sClient client.Client, config metaV
 		return nil, coreerrors.New("instance does not have gerrit cr owner references")
 	}
 
-	nsn := types.NamespacedName{
-		Namespace: config.GetNamespace(),
-		Name:      gerritOwner.Name,
-	}
-
-	ownerCr := &gerritApi.Gerrit{}
-	if err := k8sClient.Get(ctx, nsn, ownerCr); err != nil {
-		return nil, errors.Wrap(err, "unable to get gerrit owner")
-	}
-
-	return ownerCr, nil
+	return GetGerritInstance(ctx, k8sClient, &gerritOwner.Name, config.GetNamespace())
 }
 
 func GetGerritOwner(references []metaV1.OwnerReference) *metaV1.OwnerReference {
@@ -159,7 +149,7 @@ func GetGerritInstance(ctx context.Context, k8sClient client.Client, ownerName *
 		}
 
 		if len(list.Items) == 0 {
-			return nil, errors.New("no root gerrits found")
+			return nil, gerritNotFoundError{cause: errors.New("no root gerrits found")}
 		}
 
 		return &list.Items[0], nil
@@ -170,7 +160,12 @@ func GetGerritInstance(ctx context.Context, k8sClient client.Client, ownerName *
 		Namespace: namespace,
 		Name:      *ownerName,
 	}, &gerritInstance); err != nil {
-		return nil, errors.Wrap(err, "unable to get gerrit instance")
+		wrapped := errors.Wrap(err, "unable to get gerrit instance")
+		if k8sErrors.IsNotFound(err) {
+			return nil, gerritNotFoundError{cause: wrapped}
+		}
+
+		return nil, wrapped
 	}
 
 	return &gerritInstance, nil
@@ -201,24 +196,9 @@ func RemoveString(slice []string, s string) (result []string) {
 func GetGerritClient(ctx context.Context, cl client.Client, instance client.Object, ownerName string,
 	service gerritService.Interface,
 ) (gerritClient.ClientInterface, error) {
-	if !IsInstanceOwnerSet(instance) {
-		ownerReference := FindCROwnerName(ownerName)
-
-		gerritInstance, err := GetGerritInstance(ctx, cl, ownerReference, instance.GetNamespace())
-		if err != nil {
-			return nil, errors.Wrap(err, "unable to get gerrit instance")
-		}
-
-		SetOwnerReference(instance, metaV1.TypeMeta{Kind: "Gerrit", APIVersion: gerritApi.GroupVersion.String()}, &gerritInstance.ObjectMeta)
-
-		if err := cl.Update(ctx, instance); err != nil {
-			return nil, errors.Wrap(err, "unable to update instance owner refs")
-		}
-	}
-
-	gerritInstance, err := GetInstanceOwner(ctx, cl, instance)
+	gerritInstance, err := findGerrit(ctx, cl, instance, ownerName)
 	if err != nil {
-		return nil, errors.Wrap(err, "unable to get instance owner")
+		return nil, err
 	}
 
 	gerritCl, err := service.GetRestClient(gerritInstance)
@@ -227,6 +207,30 @@ func GetGerritClient(ctx context.Context, cl client.Client, instance client.Obje
 	}
 
 	return gerritCl, nil
+}
+
+func findGerrit(ctx context.Context, cl client.Client, instance client.Object, ownerName string) (*gerritApi.Gerrit, error) {
+	isDeleted := !instance.GetDeletionTimestamp().IsZero()
+	hasGerritOwner := GetGerritOwner(instance.GetOwnerReferences()) != nil
+
+	if hasGerritOwner || (!isDeleted && IsInstanceOwnerSet(instance)) {
+		gerritInstance, err := GetInstanceOwner(ctx, cl, instance)
+
+		return gerritInstance, errors.Wrap(err, "unable to get instance owner")
+	}
+
+	gerritInstance, err := GetGerritInstance(ctx, cl, FindCROwnerName(ownerName), instance.GetNamespace())
+	if err != nil || isDeleted {
+		return gerritInstance, err
+	}
+
+	SetOwnerReference(instance, metaV1.TypeMeta{Kind: "Gerrit", APIVersion: gerritApi.GroupVersion.String()}, &gerritInstance.ObjectMeta)
+
+	if err := cl.Update(ctx, instance); err != nil {
+		return nil, errors.Wrap(err, "unable to update instance owner refs")
+	}
+
+	return gerritInstance, nil
 }
 
 // UpdateStatus updates the status of the instance. An instance that does not exist is not an error.

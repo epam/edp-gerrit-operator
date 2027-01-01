@@ -107,23 +107,15 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 }
 
 func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.GerritProject) error {
-	cl, err := helper.GetGerritClient(ctx, r.client, instance, instance.Spec.OwnerName, r.service)
-	if err != nil {
-		return errors.Wrap(err, "unable to init gerrit client")
-	}
-
-	if instance.GetDeletionTimestamp().IsZero() {
-		if err := createOrUpdateProject(cl, instance); err != nil {
-			return err
-		}
-	}
-
-	if err := helper.TryToDelete(ctx, r.client, instance, finalizerName,
-		r.makeDeletionFunc(cl, instance.Spec.Name)); err != nil {
-		return errors.Wrap(err, "error during TryToDelete")
-	}
-
-	return nil
+	return helper.ReconcileGerritObject(ctx, r.client, r.service, &helper.GerritObject{
+		Instance:      instance,
+		OwnerName:     instance.Spec.OwnerName,
+		FinalizerName: finalizerName,
+		Apply:         func(cl gerritClient.ClientInterface) error { return createOrUpdateProject(cl, instance) },
+		Delete: func(cl gerritClient.ClientInterface) error {
+			return errors.Wrap(cl.DeleteProject(instance.Spec.Name), "unable to delete project")
+		},
+	})
 }
 
 func createOrUpdateProject(cl gerritClient.ClientInterface, instance *gerritApi.GerritProject) error {
@@ -155,16 +147,6 @@ func createOrUpdateProject(cl gerritClient.ClientInterface, instance *gerritApi.
 	}
 
 	return nil
-}
-
-func (*Reconcile) makeDeletionFunc(gc gerritClient.ClientInterface, projectName string) func() error {
-	return func() error {
-		if err := gc.DeleteProject(projectName); err != nil && !gerritClient.IsErrDoesNotExist(err) {
-			return errors.Wrap(err, "unable to delete project")
-		}
-
-		return nil
-	}
 }
 
 func SyncInterval() time.Duration {

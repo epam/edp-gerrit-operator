@@ -35,21 +35,31 @@ func (_m *ClientInterface) AddAccessRights(projectName string, permissions []ger
 }
 
 // AddUserToGroup provides a mock function with given fields: groupName, username
-func (_m *ClientInterface) AddUserToGroup(groupName string, username string) error {
+func (_m *ClientInterface) AddUserToGroup(groupName string, username string) (int, error) {
 	ret := _m.Called(groupName, username)
 
 	if len(ret) == 0 {
 		panic("no return value specified for AddUserToGroup")
 	}
 
-	var r0 error
-	if rf, ok := ret.Get(0).(func(string, string) error); ok {
+	var r0 int
+	var r1 error
+	if rf, ok := ret.Get(0).(func(string, string) (int, error)); ok {
+		return rf(groupName, username)
+	}
+	if rf, ok := ret.Get(0).(func(string, string) int); ok {
 		r0 = rf(groupName, username)
 	} else {
-		r0 = ret.Error(0)
+		r0 = ret.Get(0).(int)
 	}
 
-	return r0
+	if rf, ok := ret.Get(1).(func(string, string) error); ok {
+		r1 = rf(groupName, username)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
 }
 
 // AddUserToGroups provides a mock function with given fields: userName, groupNames

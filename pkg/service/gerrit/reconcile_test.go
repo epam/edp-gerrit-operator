@@ -71,7 +71,10 @@ func newRestGerrit(t *testing.T, adminPassword string, accounts ...string) *rest
 		_, err := w.Write([]byte(")]}'\n{\"id\":\"uuid\"}"))
 		assert.NoError(t, err)
 	})
-	mux.HandleFunc("PUT /a/groups/{group}/members/{user}", func(http.ResponseWriter, *http.Request) {})
+	mux.HandleFunc("PUT /a/groups/{group}/members/{user}", func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write([]byte(")]}'\n{\"_account_id\":1000096}"))
+		assert.NoError(t, err)
+	})
 
 	g.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if user, userPassword, _ := r.BasicAuth(); user != "admin" || userPassword != g.adminPassword {

@@ -21,6 +21,11 @@ type GerritGroupMemberStatus struct {
 	// Preserves Number of Failures during reconciliation phase. Used for exponential back-off calculation
 	// +optional
 	FailureCount int64 `json:"failureCount,omitempty"`
+
+	// AccountNumber is the number of the account that the operator added to the group.
+	// A delete of the resource removes the account with this number from the group.
+	// +optional
+	AccountNumber int64 `json:"accountNumber,omitempty"`
 }
 
 // +kubebuilder:object:root=true

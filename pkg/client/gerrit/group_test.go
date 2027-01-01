@@ -2,6 +2,7 @@ package gerrit
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -85,15 +86,38 @@ func TestIsErrDoesNotExist(t *testing.T) {
 }
 
 func TestClient_AddUserToGroup(t *testing.T) {
-	restyClient := CreateMockResty()
-	cl := Client{
-		resty: restyClient,
+	const addCall = "PUT /a/groups/devs/members/john.doe%40example.com"
+
+	tests := []struct {
+		name    string
+		answer  answer
+		want    int
+		wantErr string
+	}{
+		{name: "new member", answer: memberAnswer(http.StatusCreated), want: 1000096},
+		{name: "member already", answer: memberAnswer(http.StatusOK), want: 1000096},
+		{name: "account is not found", answer: answer{status: http.StatusUnprocessableEntity}, wantErr: "422"},
+		{name: "answer is not from Gerrit", answer: answer{status: http.StatusOK, body: "<html></html>"}, wantErr: "unable to decode"},
+		{name: "answer has no account number", answer: answer{status: http.StatusOK, body: ")]}'\n{}"}, wantErr: "no account number"},
 	}
 
-	httpmock.RegisterResponder("PUT", "/groups/foo/members/bar", httpmock.NewStringResponder(200, ""))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := newFakeGerrit(t, map[string]answer{addCall: tt.answer})
 
-	err := cl.AddUserToGroup("foo", "bar")
-	assert.NoError(t, err)
+			got, err := server.client().AddUserToGroup("devs", "john.doe@example.com")
+			assert.Equal(t, []string{addCall}, server.calls)
+			assert.Equal(t, tt.want, got)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestClient_DeleteUserFromGroup(t *testing.T) {
