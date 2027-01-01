@@ -191,7 +191,11 @@ func TestClient_Merge(t *testing.T) {
 
 	cl := New(tmpDir, tmpDir, "admin", "admin")
 	err = cl.Merge(projectName, "demo", "master")
-	assert.NoError(t, err)
+	assert.ErrorIs(t, err, ErrNothingToCommit)
+
+	require.NoError(t, cl.SetFileContents(projectName, "new.txt", "new"))
+	require.NoError(t, cl.Commit(projectName, "add file", []string{"new.txt"}, &User{Name: "John Doe", Email: "john@example.com"}))
+	require.NoError(t, cl.Merge(projectName, "master", "demo"))
 }
 
 func TestClient_Merge_Failure(t *testing.T) {
@@ -257,7 +261,8 @@ func TestClient_CheckoutBranch(t *testing.T) {
 	assert.NoError(t, err)
 
 	err = cl.CheckoutBranch("demo", "test-checkout-2")
-	assert.EqualError(t, err, "unable to checkout to branch: test-checkout-2: reference not found")
+	assert.ErrorIs(t, err, ErrRefused)
+	assert.EqualError(t, err, `targetBranch is refused: "test-checkout-2": it is not the default branch of the project`)
 
 	err = cl.CheckoutBranch("demo-failure", "test-checkout")
 	assert.EqualError(t, err, "unable to open repository: repository does not exist")

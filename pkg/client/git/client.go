@@ -19,8 +19,10 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
+	"github.com/go-logr/logr"
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
+	ctrl "sigs.k8s.io/controller-runtime"
 )
 
 var (
@@ -35,6 +37,7 @@ type Client struct {
 	username, password string
 	workingDir         string
 	gerritBaseURL      string
+	log                logr.Logger
 }
 
 type User struct {
@@ -48,6 +51,7 @@ func New(gerritBaseURL, workingDir, username, password string) *Client {
 		username:      username,
 		password:      password,
 		gerritBaseURL: strings.TrimRight(gerritBaseURL, "/"),
+		log:           ctrl.Log.WithName("client_git"),
 	}
 }
 
@@ -69,7 +73,7 @@ func cloneDirName(projectName string) string {
 	return name
 }
 
-func checkProjectName(projectName string) error {
+func CheckProjectName(projectName string) error {
 	if !filepath.IsLocal(projectName) || path.Clean(projectName) == "." {
 		return refuse("projectName", projectName, "it is not a path below the root of the projects")
 	}
@@ -220,8 +224,13 @@ func refuse(input, value, reason string) error {
 	return fmt.Errorf("%s %w: %q: %s", input, ErrRefused, value, reason)
 }
 
+// Clone replaces an earlier clone of the project.
 func (c *Client) Clone(projectName string) (projectPath string, err error) {
-	if err := checkProjectName(projectName); err != nil {
+	if err := CheckProjectName(projectName); err != nil {
+		return "", err
+	}
+
+	if err := c.RemoveClone(projectName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
 
@@ -257,6 +266,7 @@ func (c *Client) RemoveClone(projectName string) error {
 	return nil
 }
 
+// Merge returns ErrNothingToCommit if targetBranch has all commits of sourceBranch.
 func (c *Client) Merge(projectName, sourceBranch, targetBranch string, options ...string) error {
 	projectDir := c.projectPath(projectName)
 
@@ -267,6 +277,14 @@ func (c *Client) Merge(projectName, sourceBranch, targetBranch string, options .
 	bts, err := cmd.CombinedOutput()
 	if err != nil {
 		return errors.Wrap(err, string(bts))
+	}
+
+	cmd = exec.Command("git", "merge-base", "--is-ancestor", sourceBranch, "HEAD")
+	cmd.Dir = projectDir
+
+	// Each error, also an unknown branch, is left to the merge.
+	if cmd.Run() == nil {
+		return ErrNothingToCommit
 	}
 
 	mergeOpts := []string{"merge", sourceBranch}
@@ -339,6 +357,7 @@ func (c *Client) SetProjectUser(projectName string, user *User) error {
 	return nil
 }
 
+// CheckoutBranch refuses each branch other than the default branch: Clone creates no other local branch.
 func (c *Client) CheckoutBranch(projectName, branch string) error {
 	projectPath := c.projectPath(projectName)
 
@@ -352,14 +371,19 @@ func (c *Client) CheckoutBranch(projectName, branch string) error {
 		return errors.Wrap(err, "unable to get repo worktree")
 	}
 
-	if err := w.Checkout(&git.CheckoutOptions{Branch: plumbing.NewBranchReferenceName(branch)}); err != nil {
+	err = w.Checkout(&git.CheckoutOptions{Branch: plumbing.NewBranchReferenceName(branch)})
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return refuse("targetBranch", branch, "it is not the default branch of the project")
+	}
+
+	if err != nil {
 		return errors.Wrapf(err, "unable to checkout to branch: %s", branch)
 	}
 
 	return nil
 }
 
-func (c *Client) Push(projectName, remote string, refSpecs ...string) (pushOutput string, retErr error) {
+func (c *Client) Push(projectName, remote string, refSpecs ...string) (string, error) {
 	projectPath := c.projectPath(projectName)
 
 	r, err := git.PlainOpen(projectPath)
@@ -375,8 +399,8 @@ func (c *Client) Push(projectName, remote string, refSpecs ...string) (pushOutpu
 	}
 
 	defer func() {
-		if err = r.DeleteRemote(unsecureRemoteName); err != nil {
-			retErr = errors.Wrap(err, "unable to delete tmp remote")
+		if err := r.DeleteRemote(unsecureRemoteName); err != nil {
+			c.log.Error(err, "unable to delete the temporary remote", "project", projectName)
 		}
 	}()
 

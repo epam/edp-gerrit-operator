@@ -33,7 +33,8 @@ type GerritMergeRequestSpec struct {
 	AuthorEmail string `json:"authorEmail"`
 
 	// TargetBranch is the name of the branch to which the changes should be merged.
-	// If changesConfigMap is set, the targetBranch can be only the origin HEAD branch.
+	// If changesConfigMap is set and sourceBranch is empty, the targetBranch can be only the default branch (HEAD) of
+	// the project. Another branch is refused with an error in the status.
 	// Refused with an error in the status: a name that is not a valid branch name, a name with the character %.
 	// +optional
 	// +kubebuilder:default=master
@@ -41,7 +42,9 @@ type GerritMergeRequestSpec struct {
 	TargetBranch string `json:"targetBranch,omitempty"`
 
 	// SourceBranch is the name of the branch from which the changes should be merged.
-	// If empty, changesConfigMap should be set.
+	// If empty, changesConfigMap should be set. A request with neither of them is refused with an error in the status.
+	// A source branch that is already in the target branch gives an error in the status, and no change is created.
+	// After new commits in the source branch, the operator tries again within one hour.
 	// +optional
 	// +kubebuilder:example:=new-feature
 	SourceBranch string `json:"sourceBranch,omitempty"`
@@ -56,6 +59,10 @@ type GerritMergeRequestSpec struct {
 	// ConfigMap should contain eny data keys with content in the json
 	// format: {"path": "/controllers/user.go", "contents": "some code here"} - to add file
 	// or format: {"path": "/controllers/user.go"} - to remove file.
+	// An entry that is not JSON, or has a key other than path and contents, is refused with an error in the status, and
+	// no change of the ConfigMap is committed.
+	// A targetBranch that is not the default branch of the project is refused with an error in the status, if
+	// sourceBranch is empty. With sourceBranch, the ConfigMap is not used.
 	// If files already exist in the project, they will be overwritten.
 	// The path is relative to the project directory, with or without a leading slash. Absent directories are created.
 	// A path that is not the path of a project file is refused with an error in the status, and no change of the

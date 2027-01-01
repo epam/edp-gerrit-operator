@@ -47,7 +47,7 @@ type Interface interface {
 	Configure(ctx context.Context, instance *gerritApi.Gerrit) error
 	ExposeConfiguration(ctx context.Context, instance *gerritApi.Gerrit) (*gerritApi.Gerrit, error)
 	GetRestClient(gerritInstance *gerritApi.Gerrit) (gerritClient.ClientInterface, error)
-	GetGitClient(ctx context.Context, child Child, workDir string) (*git.Client, error)
+	GetGitClient(instance *gerritApi.Gerrit, workDir string) (*git.Client, error)
 }
 
 type UserNotFoundError string

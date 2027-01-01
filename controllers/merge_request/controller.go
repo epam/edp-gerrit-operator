@@ -7,17 +7,22 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
+	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -31,6 +36,7 @@ import (
 )
 
 const (
+	gerritKind            = "Gerrit"
 	finalizerName         = "merge_request.gerrit.finalizer.name"
 	StatusNew             = "NEW"
 	StatusAbandoned       = "ABANDONED"
@@ -41,10 +47,9 @@ const (
 
 type Reconcile struct {
 	k8sClient       client.Client
-	service         gerrit.Interface
 	log             logr.Logger
-	getGitClient    func(ctx context.Context, child gerrit.Child, workDir string) (GitClient, error)
-	getGerritClient func(ctx context.Context, child *gerritApi.GerritMergeRequest) (GerritClient, error)
+	getGitClient    func(gerritInstance *gerritApi.Gerrit) (GitClient, error)
+	getGerritClient func(ctx context.Context, instance *gerritApi.GerritMergeRequest) (GerritClient, error)
 	gitWorkDir      string
 }
 
@@ -105,12 +110,13 @@ func PrepareGerritServiceOption(k8sClient client.Client, platformType string, sc
 		return nil, errors.Wrap(err, "unable to create platform service")
 	}
 
-	gerritService := gerrit.NewComponentService(ps, k8sClient, scheme)
+	return withGerritService(gerrit.NewComponentService(ps, k8sClient, scheme)), nil
+}
 
+func withGerritService(service gerrit.Interface) OptionFunc {
 	return func(r *Reconcile) {
-		r.service = gerritService
-		r.getGitClient = func(ctx context.Context, child gerrit.Child, workDir string) (GitClient, error) {
-			gitClient, err := gerritService.GetGitClient(ctx, child, workDir)
+		r.getGitClient = func(gerritInstance *gerritApi.Gerrit) (GitClient, error) {
+			gitClient, err := service.GetGitClient(gerritInstance, r.gitWorkDir)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create git client: %w", err)
 			}
@@ -118,14 +124,53 @@ func PrepareGerritServiceOption(k8sClient client.Client, platformType string, sc
 			return gitClient, nil
 		}
 		r.getGerritClient = func(ctx context.Context, instance *gerritApi.GerritMergeRequest) (GerritClient, error) {
-			gerritClientInst, err := helper.GetGerritClient(ctx, r.k8sClient, instance, instance.OwnerName(), r.service)
+			gerritClientInst, err := helper.GetGerritClient(ctx, r.k8sClient, instance, instance.OwnerName(), service)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create gerrit client: %w", err)
 			}
 
 			return gerritClientInst, nil
 		}
-	}, nil
+	}
+}
+
+// setGerritOwner makes the Gerrit resource of the request its owner. The clients of the change use the owner.
+// ownerName has priority over the owner of an earlier try, which can be the wrong one.
+func (r *Reconcile) setGerritOwner(ctx context.Context, instance *gerritApi.GerritMergeRequest) (*gerritApi.Gerrit, error) {
+	name := helper.FindCROwnerName(instance.OwnerName())
+	owner := helper.GetGerritOwner(instance.OwnerReferences)
+
+	if name == nil && owner != nil {
+		name = &owner.Name
+	}
+
+	gerritInstance, err := helper.GetGerritInstance(ctx, r.k8sClient, name, instance.Namespace)
+	if err != nil {
+		return nil, err
+	}
+
+	if owner != nil && owner.Name == gerritInstance.Name {
+		return gerritInstance, nil
+	}
+
+	gerritReference := metaV1.NewControllerRef(gerritInstance, gerritApi.GroupVersion.WithKind(gerritKind))
+
+	instance.OwnerReferences = slices.DeleteFunc(instance.OwnerReferences, func(reference metaV1.OwnerReference) bool {
+		return reference.Kind == gerritKind
+	})
+
+	// The API server accepts only one controller.
+	if metaV1.GetControllerOfNoCopy(instance) != nil {
+		gerritReference.Controller = nil
+	}
+
+	instance.OwnerReferences = append(instance.OwnerReferences, *gerritReference)
+
+	if err := r.k8sClient.Update(ctx, instance); err != nil {
+		return nil, errors.Wrap(err, "unable to update instance owner refs")
+	}
+
+	return gerritInstance, nil
 }
 
 func (r *Reconcile) SetupWithManager(mgr ctrl.Manager) error {
@@ -176,8 +221,19 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 		return reconcile.Result{}, errors.Wrap(err, "unable to get GerritMergeRequest instance")
 	}
 
-	if requeue, err := r.tryReconcile(ctx, &instance); err != nil {
-		instance.Status.Value = err.Error()
+	if !instance.DeletionTimestamp.IsZero() && !helper.ContainsString(instance.Finalizers, finalizerName) {
+		return reconcile.Result{}, nil
+	}
+
+	status, err := r.tryReconcile(ctx, &instance)
+	if err == nil && !instance.DeletionTimestamp.IsZero() {
+		reqLogger.Info("GerritMergeRequest is deleted")
+		return reconcile.Result{}, nil
+	}
+
+	if err != nil {
+		status = instance.Status.DeepCopy()
+		status.Value = err.Error()
 		result.RequeueAfter = time.Second * helper.DefaultRequeueTime
 
 		// The controller does not watch the ConfigMap and the project. A change of the spec starts a reconcile at once.
@@ -187,11 +243,11 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 
 		reqLogger.Error(err, "an error has occurred while handling GerritMergeRequest", "name",
 			request.Name)
-	} else if requeue {
+	} else if status.Value == StatusNew {
 		result.RequeueAfter = time.Second * helper.DefaultRequeueTime
 	}
 
-	if err := helper.UpdateStatus(ctx, r.k8sClient, &instance); err != nil {
+	if err := r.storeStatus(ctx, &instance, status); err != nil {
 		resError = err
 	}
 
@@ -200,57 +256,87 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 	return
 }
 
-func (r *Reconcile) tryReconcile(ctx context.Context, instance *gerritApi.GerritMergeRequest) (bool, error) {
-	requeue := false
+// storeStatus must not lose the change ID: the next reconcile then pushes a second change. An update is refused when the
+// resource changed during the push, a patch is not.
+func (r *Reconcile) storeStatus(
+	ctx context.Context, instance *gerritApi.GerritMergeRequest, status *gerritApi.GerritMergeRequestStatus,
+) error {
+	ctx = context.WithoutCancel(ctx)
 
-	if instance.Status.ChangeID == "" {
-		if instance.Spec.SourceBranch == "" && instance.Spec.ChangesConfigMap == "" {
-			return false, errors.New("sourceBranch or changesConfigMap must be specified")
+	// The status of the instance can be outdated. With an empty base, the patch has each field that is set.
+	base := instance.DeepCopy()
+	base.Status = gerritApi.GerritMergeRequestStatus{}
+	instance.Status = *status
+
+	isTemporary := func(err error) bool { return !k8sErrors.IsNotFound(err) }
+	err := retry.OnError(retry.DefaultBackoff, isTemporary, func() error {
+		return r.k8sClient.Status().Patch(ctx, instance, client.MergeFrom(base))
+	})
+
+	return errors.Wrap(client.IgnoreNotFound(err), "unable to store the status")
+}
+
+// tryReconcile returns the status and does not set it in the instance: each update of the instance reads the status of
+// the cluster back into it.
+func (r *Reconcile) tryReconcile(
+	ctx context.Context, instance *gerritApi.GerritMergeRequest,
+) (*gerritApi.GerritMergeRequestStatus, error) {
+	isDeleted := !instance.DeletionTimestamp.IsZero()
+
+	if !isDeleted && instance.Status.ChangeID == "" {
+		// The cache can be older than the last reconcile. The API server refuses an update of an outdated resource.
+		if err := r.k8sClient.Status().Update(ctx, instance); err != nil {
+			return nil, errors.Wrap(err, "unable to check that no change exists")
 		}
 
 		status, err := r.createChange(ctx, instance)
-		if err != nil {
-			return false, errors.Wrap(err, "unable to create change")
-		}
 
-		instance.Status = *status
-		requeue = true
-	} else {
-		status, err := r.getChangeStatus(ctx, instance)
-		if err != nil {
-			return false, errors.Wrap(err, "unable to get change status")
-		}
-
-		instance.Status.Value = status
-		requeue = status == StatusNew
+		return status, errors.Wrap(err, "unable to create change")
 	}
 
-	// TryToDelete may issue a main-resource Update (finalizer bookkeeping), which
-	// round-trips the server state back into instance and would discard the status
-	// computed above: the status subresource ignores it on regular updates.
-	statusSnapshot := instance.Status
-
-	if err := helper.TryToDelete(ctx, r.k8sClient, instance, finalizerName,
-		r.makeDeletionFunc(ctx, instance)); err != nil {
-		return false, errors.Wrap(err, "unable to delete resource")
+	abandonChange := func() error { return r.abandonChange(ctx, instance) }
+	if err := helper.TryToDelete(ctx, r.k8sClient, instance, finalizerName, abandonChange); err != nil {
+		return nil, err
 	}
 
-	instance.Status = statusSnapshot
+	if isDeleted {
+		return nil, nil
+	}
 
-	return requeue, nil
+	value, err := r.getChangeStatus(ctx, instance)
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to get change status")
+	}
+
+	status := instance.Status.DeepCopy()
+	status.Value = value
+
+	return status, nil
 }
 
 func (r *Reconcile) createChange(ctx context.Context,
 	instance *gerritApi.GerritMergeRequest,
-) (status *gerritApi.GerritMergeRequestStatus, retErr error) {
+) (*gerritApi.GerritMergeRequestStatus, error) {
+	// A refused request has the owner too: Kubernetes deletes it with the Gerrit resource.
+	gerritInstance, err := r.setGerritOwner(ctx, instance)
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to set the gerrit owner")
+	}
+
 	if err := checkGitArguments(instance); err != nil {
 		return nil, err
 	}
 
 	// init git client
-	gitClient, err := r.getGitClient(ctx, instance, r.gitWorkDir)
+	gitClient, err := r.getGitClient(gerritInstance)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to init git client")
+	}
+
+	if controllerutil.AddFinalizer(instance, finalizerName) {
+		if err := r.k8sClient.Update(ctx, instance); err != nil {
+			return nil, errors.Wrap(err, "unable to add the finalizer")
+		}
 	}
 
 	// clone project
@@ -261,7 +347,7 @@ func (r *Reconcile) createChange(ctx context.Context,
 	// clear cloned project
 	defer func() {
 		if remErr := gitClient.RemoveClone(instance.Spec.ProjectName); remErr != nil {
-			retErr = remErr
+			r.log.Error(remErr, "unable to remove the clone", "name", instance.Name, "project", instance.Spec.ProjectName)
 		}
 	}()
 
@@ -300,6 +386,14 @@ func (r *Reconcile) createChange(ctx context.Context,
 }
 
 func checkGitArguments(instance *gerritApi.GerritMergeRequest) error {
+	if instance.Spec.SourceBranch == "" && instance.Spec.ChangesConfigMap == "" {
+		return fmt.Errorf("request %w: sourceBranch and changesConfigMap are empty", git.ErrRefused)
+	}
+
+	if err := git.CheckProjectName(instance.Spec.ProjectName); err != nil {
+		return err
+	}
+
 	if err := git.CheckTargetBranch(instance.TargetBranch()); err != nil {
 		return err
 	}
@@ -327,10 +421,10 @@ func (r *Reconcile) commitFiles(ctx context.Context, instance *gerritApi.GerritM
 	// All paths are checked against the project as cloned, before the first write.
 	files := make([]MRConfigMapFile, 0, len(cMap.Data))
 
-	for _, mrContents := range cMap.Data {
-		var mrFile MRConfigMapFile
-		if err := json.Unmarshal([]byte(mrContents), &mrFile); err != nil {
-			return errors.Wrap(err, "unable to decode file")
+	for key, mrContents := range cMap.Data {
+		mrFile, err := decodeFile(mrContents)
+		if err != nil {
+			return fmt.Errorf("config map entry %w: %q: %w", git.ErrRefused, key, err)
 		}
 
 		checkedPath, err := gitClient.CheckFilePath(instance.Spec.ProjectName, mrFile.Path, mrFile.Contents == nil)
@@ -379,6 +473,22 @@ func (r *Reconcile) commitFiles(ctx context.Context, instance *gerritApi.GerritM
 	return nil
 }
 
+func decodeFile(contents string) (MRConfigMapFile, error) {
+	var mrFile MRConfigMapFile
+
+	// The decoder reads only the first JSON value.
+	if !json.Valid([]byte(contents)) {
+		return mrFile, errors.New("it is not one JSON value")
+	}
+
+	decoder := json.NewDecoder(strings.NewReader(contents))
+	decoder.DisallowUnknownFields()
+
+	err := decoder.Decode(&mrFile)
+
+	return mrFile, err
+}
+
 func mergeBranches(instance *gerritApi.GerritMergeRequest, gitClient GitClient, changeID string) error {
 	projectName := instance.Spec.ProjectName
 	gitUser := &git.User{Name: instance.Spec.AuthorName, Email: instance.Spec.AuthorEmail}
@@ -398,6 +508,11 @@ func mergeBranches(instance *gerritApi.GerritMergeRequest, gitClient GitClient, 
 
 	sourceBranch := fmt.Sprintf("origin/%s", instance.Spec.SourceBranch)
 	if err := gitClient.Merge(projectName, sourceBranch, instance.TargetBranch(), mergeArguments...); err != nil {
+		if errors.Is(err, git.ErrNothingToCommit) {
+			return errors.Wrapf(err, "source branch %q has nothing to merge into target branch %q",
+				instance.Spec.SourceBranch, instance.TargetBranch())
+		}
+
 		return errors.Wrap(err, "unable to merge branches")
 	}
 
@@ -428,24 +543,38 @@ func extractMrURL(pushMessage string) string {
 		FindString(pushMessage)
 }
 
-func (r *Reconcile) makeDeletionFunc(ctx context.Context, instance *gerritApi.GerritMergeRequest) func() error {
-	return func() error {
-		gClient, err := r.getGerritClient(ctx, instance)
-		if err != nil {
-			return errors.Wrap(err, "unable to get gerrit client")
-		}
-
-		change, err := gClient.ChangeGet(instance.Status.ChangeID)
-		if err != nil {
-			return errors.Wrap(err, "unable to get change id")
-		}
-
-		if change.Status == StatusNew {
-			if err := gClient.ChangeAbandon(instance.Status.ChangeID); err != nil {
-				return errors.Wrap(err, "unable to abandon change")
-			}
-		}
-
+func (r *Reconcile) abandonChange(ctx context.Context, instance *gerritApi.GerritMergeRequest) error {
+	if instance.Status.ChangeID == "" {
 		return nil
 	}
+
+	gClient, err := r.getGerritClient(ctx, instance)
+	if helper.IsErrGerritNotFound(err) {
+		r.log.Info("Gerrit resource not found, the change is not abandoned", "name", instance.Name)
+		return nil
+	}
+
+	if err != nil {
+		return errors.Wrap(err, "unable to get gerrit client")
+	}
+
+	change, err := gClient.ChangeGet(instance.Status.ChangeID)
+	if gerritClient.IsErrDoesNotExist(err) {
+		r.log.Info("Change not found in Gerrit, it is not abandoned", "name", instance.Name, "changeID", instance.Status.ChangeID)
+		return nil
+	}
+
+	if err != nil {
+		return errors.Wrap(err, "unable to get change id")
+	}
+
+	if change.Status != StatusNew {
+		return nil
+	}
+
+	if err := gClient.ChangeAbandon(instance.Status.ChangeID); err != nil && !gerritClient.IsErrDoesNotExist(err) {
+		return errors.Wrap(err, "unable to abandon change")
+	}
+
+	return nil
 }

@@ -235,7 +235,7 @@ func TestClient_Merge_TargetBranch(t *testing.T) {
 	_, err = cl.Clone("demo")
 	require.NoError(t, err)
 
-	require.NoError(t, cl.Merge("demo", "origin/master", "release"))
+	require.ErrorIs(t, cl.Merge("demo", "origin/master", "release"), ErrNothingToCommit)
 	require.ErrorContains(t, cl.Merge("demo", "origin/master", "file.txt"), "invalid reference: file.txt")
 }
 
