@@ -61,7 +61,7 @@ securityContext:
 gerrit:
   # --  Flag to enable/disable Gerrit deploy
   deploy: true
-  # --  Gerrit name
+  # --  Gerrit name. The operator makes the password Secret of the CI user, `<name>-ciuser-password`, and the GitServer Secret, `ci-gerrit`. A change of the password Secret does not change the token in the GitServer Secret or the password in Gerrit. A deleted password Secret comes back with a new password that Gerrit does not accept: write the old password into it
   name: "gerrit"
   # -- Define gerrit docker image name
   image: "epamedp/edp-gerrit"

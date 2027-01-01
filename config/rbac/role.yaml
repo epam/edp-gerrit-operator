@@ -6,6 +6,15 @@ metadata:
   namespace: placeholder
 rules:
 - apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
   - v2.edp.epam.com
   resources:
   - gerritgroupmembers

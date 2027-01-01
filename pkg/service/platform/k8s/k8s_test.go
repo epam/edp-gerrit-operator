@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -125,6 +126,7 @@ func TestK8SService_CreateSecret(t *testing.T) {
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      "test",
 						Namespace: "default",
+						UID:       "gerrit-uid",
 					},
 				},
 				secretName: "test-secret",
@@ -148,6 +150,11 @@ func TestK8SService_CreateSecret(t *testing.T) {
 				Scheme:     scheme,
 			}
 			tt.wantErr(t, s.CreateSecret(tt.args.gerrit, tt.args.secretName, tt.args.data, tt.args.labels))
+
+			secret, err := s.CoreClient.Secrets(tt.args.gerrit.Namespace).
+				Get(context.Background(), tt.args.secretName, metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.True(t, metav1.IsControlledBy(secret, tt.args.gerrit))
 		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
+	coreV1Api "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -84,6 +85,7 @@ type ReconcileGerrit struct {
 func (r *ReconcileGerrit) SetupWithManager(mgr ctrl.Manager) error {
 	err := ctrl.NewControllerManagedBy(mgr).
 		For(&gerritApi.Gerrit{}, builder.WithPredicates(errorTextPredicate())).
+		Owns(&coreV1Api.Secret{}, builder.OnlyMetadata, builder.WithPredicates(onlyDelete())).
 		Complete(r)
 	if err != nil {
 		return fmt.Errorf("failed to setup Gerrit controller: %w", err)
@@ -92,9 +94,17 @@ func (r *ReconcileGerrit) SetupWithManager(mgr ctrl.Manager) error {
 	return nil
 }
 
+func onlyDelete() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc: func(event.CreateEvent) bool { return false },
+		UpdateFunc: func(event.UpdateEvent) bool { return false },
+	}
+}
+
 // +kubebuilder:rbac:groups=v2.edp.epam.com,namespace=placeholder,resources=gerrits,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=v2.edp.epam.com,namespace=placeholder,resources=gerrits/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=v2.edp.epam.com,namespace=placeholder,resources=gerrits/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",namespace=placeholder,resources=secrets,verbs=get;list;watch;create
 
 func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
@@ -113,6 +123,12 @@ func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Reque
 		}
 
 		return reconcile.Result{}, fmt.Errorf("failed Get Gerrit CR %q: %w", request.NamespacedName, err)
+	}
+
+	// Foreground deletion waits until the owned Secrets are gone: a Secret created here blocks it.
+	if !instance.GetDeletionTimestamp().IsZero() {
+		log.Info("Gerrit is in deletion, skipping")
+		return reconcile.Result{}, nil
 	}
 
 	if instance.Status.Status == "" || instance.Status.Status == StatusFailed {

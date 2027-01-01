@@ -40,6 +40,15 @@ rules:
   verbs:
     - '*'
 - apiGroups:
+    - ''
+  resources:
+    - secrets
+  verbs:
+    - create
+    - get
+    - list
+    - watch
+- apiGroups:
     - coordination.k8s.io
   resources:
     - leases
