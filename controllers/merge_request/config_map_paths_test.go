@@ -11,6 +11,7 @@ import (
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,14 +37,26 @@ const (
 	outsideLink     = "outside-link"
 	outsideContent  = "outside content"
 	outsideFileName = "outside.txt"
+	submodulePath   = "module"
+	sourceBranch    = "feature"
+	sourceFile      = "feature.txt"
+
+	changesConfigMap = "changes"
+
 	// outsideDirPath is relative to the clone.
 	outsideDirPath = "../../outside"
 )
 
-// localGitClient counts the file changes in the clone.
 type localGitClient struct {
 	*git.Client
-	fileChanges int
+	fileChanges  int
+	mergeOptions [][]string
+}
+
+func (c *localGitClient) Merge(projectName, sourceBranch, targetBranch string, options ...string) error {
+	c.mergeOptions = append(c.mergeOptions, options)
+
+	return c.Client.Merge(projectName, sourceBranch, targetBranch, options...)
 }
 
 func (c *localGitClient) SetFileContents(projectName, filePath, contents string) error {
@@ -58,22 +71,39 @@ func (c *localGitClient) RemoveFile(projectName, filePath string) (bool, error) 
 	return c.Client.RemoveFile(projectName, filePath)
 }
 
-// projectFixture is a project with the files existing.txt and dir/existing.txt, and with the symbolic link
-// outside-link to outsideDir.
 type projectFixture struct {
 	origin     *gogit.Repository
 	gitClient  *localGitClient
+	workDir    string
 	outsideDir string
+}
+
+func isolateGit(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("LC_ALL", "C")
+
+	// Git sets these variables in a hook. They have priority over the directory of a Git command.
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
 }
 
 func newProjectFixture(t *testing.T) *projectFixture {
 	t.Helper()
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	return newNamedProjectFixture(t, testProject)
+}
+
+func newNamedProjectFixture(t *testing.T, projectName string) *projectFixture {
+	t.Helper()
+	isolateGit(t)
 
 	root := t.TempDir()
-	originRoot, workDir, outsideDir := filepath.Join(root, "origin"), filepath.Join(root, "work"), filepath.Join(root, "outside")
-	originDir := filepath.Join(originRoot, testProject)
+	originRoot, workDir, outsideDir := filepath.Join(root, "remote/origin"), filepath.Join(root, "work"), filepath.Join(root, "outside")
+	originDir := filepath.Join(originRoot, projectName)
 
 	require.NoError(t, os.Mkdir(outsideDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(outsideDir, outsideFileName), []byte(outsideContent), 0o600))
@@ -86,19 +116,43 @@ func newProjectFixture(t *testing.T) *projectFixture {
 	require.NoError(t, os.WriteFile(filepath.Join(originDir, existingFile), []byte("old"), 0o600))
 
 	require.NoError(t, os.Symlink(outsideDirPath, filepath.Join(originDir, outsideLink)))
+	require.NoError(t, os.WriteFile(filepath.Join(originDir, ".gitmodules"),
+		[]byte("[submodule \"module\"]\n\tpath = module\n\turl = ../module\n"), 0o600))
 
 	tree, err := origin.Worktree()
 	require.NoError(t, err)
 	require.NoError(t, tree.AddWithOptions(&gogit.AddOptions{All: true}))
 
-	_, err = tree.Commit("init commit", &gogit.CommitOptions{
-		Author: &object.Signature{Name: "John Doe", Email: "john@example.com"},
-	})
+	idx, err := origin.Storer.Index()
 	require.NoError(t, err)
+
+	submodule := idx.Add(submodulePath)
+	submodule.Mode = filemode.Submodule
+	submodule.Hash = plumbing.NewHash("1111111111111111111111111111111111111111")
+	require.NoError(t, origin.Storer.SetIndex(idx))
+
+	commitOptions := &gogit.CommitOptions{Author: &object.Signature{Name: "John Doe", Email: "john@example.com"}}
+
+	initCommit, err := tree.Commit("init commit", commitOptions)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(filepath.Join(originDir, sourceFile), []byte("feature"), 0o600))
+
+	_, err = tree.Add(sourceFile)
+	require.NoError(t, err)
+
+	sourceCommit, err := tree.Commit("add feature", commitOptions)
+	require.NoError(t, err)
+
+	require.NoError(t, origin.Storer.SetReference(
+		plumbing.NewHashReference(plumbing.NewBranchReferenceName(sourceBranch), sourceCommit)))
+	require.NoError(t, origin.Storer.SetReference(
+		plumbing.NewHashReference(plumbing.NewBranchReferenceName("master"), initCommit)))
 
 	return &projectFixture{
 		origin:     origin,
 		gitClient:  &localGitClient{Client: git.New("file://"+originRoot, workDir, "admin", "secret")},
+		workDir:    workDir,
 		outsideDir: outsideDir,
 	}
 }
@@ -106,30 +160,40 @@ func newProjectFixture(t *testing.T) *projectFixture {
 func (f *projectFixture) reconcile(t *testing.T, files ...MRConfigMapFile) (gerritApi.GerritMergeRequestStatus, reconcile.Result) {
 	t.Helper()
 
+	data := map[string]string{}
+
+	for i, file := range files {
+		change, err := json.Marshal(file)
+		require.NoError(t, err)
+
+		data[fmt.Sprintf("change-%d", i)] = string(change)
+	}
+
+	return f.reconcileSpec(t, gerritApi.GerritMergeRequestSpec{
+		ProjectName:      testProject,
+		ChangesConfigMap: changesConfigMap,
+	}, data)
+}
+
+func (f *projectFixture) reconcileSpec(
+	t *testing.T, spec gerritApi.GerritMergeRequestSpec, changesData map[string]string,
+) (gerritApi.GerritMergeRequestStatus, reconcile.Result) {
+	t.Helper()
+
+	spec.AuthorName, spec.AuthorEmail = "John Doe", "john@example.com"
+
 	scheme := runtime.NewScheme()
 	require.NoError(t, gerritApi.AddToScheme(scheme))
 	require.NoError(t, coreV1.AddToScheme(scheme))
 
 	changes := &coreV1.ConfigMap{
-		ObjectMeta: metaV1.ObjectMeta{Name: "changes", Namespace: "ns"},
-		Data:       map[string]string{},
-	}
-
-	for i, file := range files {
-		data, err := json.Marshal(file)
-		require.NoError(t, err)
-
-		changes.Data[fmt.Sprintf("change-%d", i)] = string(data)
+		ObjectMeta: metaV1.ObjectMeta{Name: changesConfigMap, Namespace: "ns"},
+		Data:       changesData,
 	}
 
 	mergeRequest := &gerritApi.GerritMergeRequest{
 		ObjectMeta: metaV1.ObjectMeta{Name: "mr", Namespace: "ns"},
-		Spec: gerritApi.GerritMergeRequestSpec{
-			ProjectName:      testProject,
-			AuthorName:       "John Doe",
-			AuthorEmail:      "john@example.com",
-			ChangesConfigMap: changes.Name,
-		},
+		Spec:       spec,
 	}
 
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(mergeRequest).
@@ -170,6 +234,18 @@ func (f *projectFixture) pushedCommit(t *testing.T) *object.Commit {
 	return commit
 }
 
+func (f *projectFixture) requireOutsideDirUnchanged(t *testing.T) {
+	t.Helper()
+
+	entries, err := os.ReadDir(f.outsideDir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+
+	content, err := os.ReadFile(filepath.Join(f.outsideDir, outsideFileName))
+	require.NoError(t, err)
+	assert.Equal(t, outsideContent, string(content))
+}
+
 func setFile(path, contents string) MRConfigMapFile {
 	return MRConfigMapFile{Path: path, Contents: &contents}
 }
@@ -189,6 +265,8 @@ func TestReconcile_ConfigMapPathIsRefused(t *testing.T) {
 		{name: "set: through a symbolic link", change: setFile(outsideLink+"/"+outsideFileName, "new")},
 		{name: "remove: through a symbolic link", change: removeFile(outsideLink + "/" + outsideFileName)},
 		{name: "set: name that Git does not accept", change: setFile("docs/aux.go", "new")},
+		{name: "set: below a submodule", change: setFile(submodulePath+"/new.txt", "new")},
+		{name: "remove: below a submodule", change: removeFile(submodulePath + "/new.txt")},
 	}
 
 	for _, tt := range tests {
@@ -210,13 +288,7 @@ func TestReconcile_ConfigMapPathIsRefused(t *testing.T) {
 			assert.Nil(t, project.pushedCommit(t))
 			assert.Zero(t, project.gitClient.fileChanges)
 
-			entries, err := os.ReadDir(project.outsideDir)
-			require.NoError(t, err)
-			require.Len(t, entries, 1)
-
-			content, err := os.ReadFile(filepath.Join(project.outsideDir, outsideFileName))
-			require.NoError(t, err)
-			assert.Equal(t, outsideContent, string(content))
+			project.requireOutsideDirUnchanged(t)
 		})
 	}
 }
@@ -285,7 +357,7 @@ func TestReconcile_ConfigMapRemovesFile(t *testing.T) {
 
 			tree, err := commit.Tree()
 			require.NoError(t, err)
-			assert.Len(t, tree.Entries, 2, "one of the three entries of the project is removed")
+			assert.Len(t, tree.Entries, 4, "one of the five entries of the project is removed")
 
 			_, err = tree.FindEntry(tt.wantFile)
 			require.Error(t, err)

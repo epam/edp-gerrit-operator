@@ -80,6 +80,7 @@ func (s *ControllerTestSuite) TestReconcileSetAuthorFailure() {
 	fakeClient := fake.NewClientBuilder().WithStatusSubresource(&gerritApi.GerritMergeRequest{}).WithScheme(s.scheme).WithRuntimeObjects(s.rootGerrit, s.mergeRequest).Build()
 
 	s.gitClient.On("Clone", s.mergeRequest.Spec.ProjectName).Return("path", nil)
+	s.gitClient.On("RemoveClone", s.mergeRequest.Spec.ProjectName).Return(nil)
 	s.gitClient.On("GenerateChangeID").Return("change-id-1", nil)
 	s.gitClient.On("SetProjectUser", s.mergeRequest.Spec.ProjectName,
 		&git.User{Name: s.mergeRequest.Spec.AuthorName, Email: s.mergeRequest.Spec.AuthorEmail}).
@@ -113,6 +114,7 @@ func (s *ControllerTestSuite) TestReconcile() {
 	changeID := "change123"
 
 	s.gitClient.On("Clone", s.mergeRequest.Spec.ProjectName).Return("path", nil)
+	s.gitClient.On("RemoveClone", s.mergeRequest.Spec.ProjectName).Return(nil)
 	s.gitClient.On("GenerateChangeID").Return(changeID, nil)
 	s.gitClient.On("Merge", s.mergeRequest.Spec.ProjectName,
 		fmt.Sprintf("origin/%s", s.mergeRequest.Spec.SourceBranch),
@@ -280,6 +282,7 @@ func (s *ControllerTestSuite) TestConfigMap() {
 	changeID := "change123"
 
 	s.gitClient.On("Clone", s.mergeRequest.Spec.ProjectName).Return("path", nil)
+	s.gitClient.On("RemoveClone", s.mergeRequest.Spec.ProjectName).Return(nil)
 	s.gitClient.On("GenerateChangeID").Return(changeID, nil)
 	s.gitClient.On("Push", s.mergeRequest.Spec.ProjectName, "origin", "HEAD:refs/for/master").
 		Return("http://gerrit.com/merge/1", nil)
