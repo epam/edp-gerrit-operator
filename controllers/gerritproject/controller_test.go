@@ -201,6 +201,19 @@ func TestIsSpecUpdated(t *testing.T) {
 	}
 }
 
+func TestIsSpecUpdated_LabelOfSync(t *testing.T) {
+	marked := syncedProject(testGerrit(), "ger1-app", "app")
+
+	unmarked := marked.DeepCopy()
+	unmarked.Labels = nil
+
+	otherLabel := marked.DeepCopy()
+	otherLabel.Labels["team"] = "one"
+
+	assert.True(t, isSpecUpdated(event.UpdateEvent{ObjectOld: marked, ObjectNew: unmarked}))
+	assert.False(t, isSpecUpdated(event.UpdateEvent{ObjectOld: marked, ObjectNew: otherLabel}))
+}
+
 func TestReconcile_Reconcile_NotFound(t *testing.T) {
 	scheme := runtime.NewScheme()
 	utilRuntime.Must(gerritApi.AddToScheme(scheme))

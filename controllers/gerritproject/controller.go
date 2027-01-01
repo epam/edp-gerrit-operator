@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -55,9 +56,16 @@ func (r *Reconcile) SetupWithManager(mgr ctrl.Manager, syncInterval time.Duratio
 		UpdateFunc: isSpecUpdated,
 	}
 
-	go r.syncBackendProjects(syncInterval)
+	err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		r.syncBackendProjects(ctx, syncInterval)
 
-	err := ctrl.NewControllerManagedBy(mgr).
+		return nil
+	}))
+	if err != nil {
+		return fmt.Errorf("failed to add the project sync to the manager: %w", err)
+	}
+
+	err = ctrl.NewControllerManagedBy(mgr).
 		For(&gerritApi.GerritProject{}, builder.WithPredicates(pred)).
 		Complete(r)
 	if err != nil {
@@ -79,6 +87,7 @@ func isSpecUpdated(e event.UpdateEvent) bool {
 	}
 
 	return !reflect.DeepEqual(oo.Spec, no.Spec) ||
+		isCreatedBySync(oo) != isCreatedBySync(no) ||
 		(oo.GetDeletionTimestamp().IsZero() && !no.GetDeletionTimestamp().IsZero())
 }
 
@@ -120,8 +129,15 @@ func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.Gerr
 
 func createOrUpdateProject(cl gerritClient.ClientInterface, instance *gerritApi.GerritProject) error {
 	_, err := cl.GetProject(instance.Spec.Name)
-	if err != nil && !gerritClient.IsErrDoesNotExist(err) {
+	isGone := gerritClient.IsErrDoesNotExist(err)
+
+	if err != nil && !isGone {
 		return errors.Wrap(err, "unable to get project")
+	}
+
+	if isGone && isCreatedBySync(instance) {
+		return errors.Errorf("project %s does not exist in Gerrit and is not created: this resource has the label %s",
+			instance.Spec.Name, createdByLabel)
 	}
 
 	prj := gerritClient.Project{
@@ -136,7 +152,7 @@ func createOrUpdateProject(cl gerritClient.ClientInterface, instance *gerritApi.
 		SubmitType:        instance.Spec.SubmitType,
 	}
 
-	if gerritClient.IsErrDoesNotExist(err) {
+	if isGone {
 		if err := cl.CreateProject(&prj); err != nil {
 			return errors.Wrap(err, "unable to create gerrit project")
 		}
