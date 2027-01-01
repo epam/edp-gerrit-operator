@@ -1,12 +1,17 @@
 package git
 
 import (
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path"
+	"strings"
 	"testing"
 
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -96,6 +101,94 @@ func TestClient_Clone(t *testing.T) {
 
 	err = os.RemoveAll(clonePath)
 	assert.NoError(t, err)
+}
+
+// newGitServer serves the repositories of root under /a/. Like Gerrit, it answers 400 to a path with an empty segment.
+func newGitServer(t *testing.T, root string) *httptest.Server {
+	t.Helper()
+
+	execPath, err := exec.Command("git", "--exec-path").Output()
+	require.NoError(t, err)
+
+	backend := &cgi.Handler{
+		Path: path.Join(strings.TrimSpace(string(execPath)), "git-http-backend"),
+		Root: "/a",
+		// git-http-backend accepts a push only from a user that the web server authenticated.
+		Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=admin"},
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "//") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+func TestClient_CloneAndPush_BaseURL(t *testing.T) {
+	// Without this, git push gives the test password to the credential helper of the developer.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("no_proxy", "127.0.0.1")
+
+	tests := []struct {
+		name     string
+		basePath string
+	}{
+		{name: "no final slash", basePath: "/a"},
+		{name: "one final slash", basePath: "/a/"},
+		{name: "two final slashes", basePath: "/a//"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			user := &User{Name: "John Doe", Email: "john@example.com"}
+			root := t.TempDir()
+
+			served, err := git.PlainInit(path.Join(root, "demo"), false)
+			require.NoError(t, err)
+
+			servedTree, err := served.Worktree()
+			require.NoError(t, err)
+
+			_, err = servedTree.Commit("init commit", &git.CommitOptions{
+				AllowEmptyCommits: true,
+				Author:            &object.Signature{Name: user.Name, Email: user.Email},
+			})
+			require.NoError(t, err)
+
+			server := newGitServer(t, root)
+			cl := New(server.URL+tt.basePath, t.TempDir(), "admin", "secret")
+
+			clonePath, err := cl.Clone("demo")
+			require.NoError(t, err)
+
+			cloned, err := git.PlainOpen(clonePath)
+			require.NoError(t, err)
+
+			origin, err := cloned.Remote("origin")
+			require.NoError(t, err)
+			assert.Equal(t, []string{server.URL + "/a/demo"}, origin.Config().URLs)
+
+			require.NoError(t, cl.SetFileContents("demo", "new.txt", "new"))
+			require.NoError(t, cl.Commit("demo", "add file", []string{"new.txt"}, user))
+
+			_, err = cl.Push("demo", "origin", "HEAD:refs/for/master")
+			require.NoError(t, err)
+
+			head, err := cloned.Head()
+			require.NoError(t, err)
+
+			pushed, err := served.Reference("refs/for/master", false)
+			require.NoError(t, err)
+			assert.Equal(t, head.Hash(), pushed.Hash())
+		})
+	}
 }
 
 func TestClient_Merge(t *testing.T) {
