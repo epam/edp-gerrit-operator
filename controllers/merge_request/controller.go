@@ -190,7 +190,7 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 		result.RequeueAfter = time.Second * helper.DefaultRequeueTime
 	}
 
-	if err := r.k8sClient.Status().Update(ctx, &instance); err != nil {
+	if err := helper.UpdateStatus(ctx, r.k8sClient, &instance); err != nil {
 		resError = err
 	}
 

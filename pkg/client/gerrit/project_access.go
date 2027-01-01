@@ -2,6 +2,7 @@ package gerrit
 
 import (
 	"fmt"
+	"net/http"
 
 	"github.com/pkg/errors"
 	"gopkg.in/resty.v1"
@@ -112,6 +113,10 @@ func (gc *Client) SetProjectParent(projectName, parentName string) error {
 func parseRestyResponse(rsp *resty.Response, err error) error {
 	if err != nil {
 		return errors.Wrap(err, "error during post request")
+	}
+
+	if rsp.StatusCode() == http.StatusNotFound {
+		return DoesNotExistError(fmt.Sprintf("status: %s, body: %s", rsp.Status(), rsp.String()))
 	}
 
 	if rsp.IsError() {

@@ -5,13 +5,17 @@ import (
 	coreerrors "errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 
+	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
+	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 	gerritClient "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit"
@@ -223,6 +227,47 @@ func GetGerritClient(ctx context.Context, cl client.Client, instance client.Obje
 	}
 
 	return gerritCl, nil
+}
+
+// UpdateStatus updates the status of the instance. An instance that does not exist is not an error.
+func UpdateStatus(ctx context.Context, k8sClient client.Client, instance client.Object) error {
+	err := client.IgnoreNotFound(k8sClient.Status().Update(ctx, instance))
+
+	// Kubernetes 1.33 and older answers with a conflict when the object does not exist.
+	isRemoved := !instance.GetDeletionTimestamp().IsZero() && len(instance.GetFinalizers()) == 0
+	if isRemoved && k8sErrors.IsConflict(err) {
+		return nil
+	}
+
+	return err
+}
+
+// ReconcileInstance reads the instance, calls reconcileFunc and writes the status that reconcileFunc set.
+// An instance that does not exist, or is in deletion without the finalizer, is not reconciled.
+func ReconcileInstance(ctx context.Context, k8sClient client.Client, key types.NamespacedName, instance client.Object,
+	finalizerName string, log logr.Logger, reconcileFunc func() reconcile.Result,
+) (reconcile.Result, error) {
+	if err := k8sClient.Get(ctx, key, instance); err != nil {
+		if k8sErrors.IsNotFound(err) {
+			log.Info("instance not found")
+			return reconcile.Result{}, nil
+		}
+
+		return reconcile.Result{}, errors.Wrapf(err, "unable to get %s instance", reflect.TypeOf(instance).Elem().Name())
+	}
+
+	if !instance.GetDeletionTimestamp().IsZero() && !ContainsString(instance.GetFinalizers(), finalizerName) {
+		return reconcile.Result{}, nil
+	}
+
+	result := reconcileFunc()
+
+	// The status is written also when the context of the reconcile is done.
+	if err := UpdateStatus(context.Background(), k8sClient, instance); err != nil {
+		log.Error(err, "unable to update instance status")
+	}
+
+	return result, nil
 }
 
 func TryToDelete(ctx context.Context, k8sClient client.Client, instance client.Object,

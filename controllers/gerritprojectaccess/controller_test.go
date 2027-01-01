@@ -102,6 +102,9 @@ func TestReconcile_Reconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	_, err := rcn.Reconcile(context.Background(), reconcile.Request{NamespacedName: nn})
+	assert.NoError(t, err)
+
 	var updateInstance gerritApi.GerritProjectAccess
 	if err := client.Get(context.Background(), nn, &updateInstance); err != nil {
 		t.Fatal(err)
@@ -113,7 +116,7 @@ func TestReconcile_Reconcile(t *testing.T) {
 
 	// deletionTimestamp is immutable through Update; add a finalizer and issue
 	// a real Delete so the API sets the timestamp while the object persists.
-	updateInstance.Finalizers = []string{"test_fake_finalizer"}
+	updateInstance.Finalizers = append(updateInstance.Finalizers, "test_fake_finalizer")
 
 	if err := client.Update(context.Background(), &updateInstance); err != nil {
 		t.Fatal(err)

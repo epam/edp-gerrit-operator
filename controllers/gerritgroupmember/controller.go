@@ -9,7 +9,6 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
-	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -88,42 +87,30 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 	reqLogger.V(2).Info("Reconciling GerritGroupMember has been started")
 
 	var instance gerritApi.GerritGroupMember
-	if err := r.client.Get(context.TODO(), request.NamespacedName, &instance); err != nil {
-		if k8sErrors.IsNotFound(err) {
-			return
+
+	return helper.ReconcileInstance(ctx, r.client, request.NamespacedName, &instance, finalizerName, reqLogger, func() reconcile.Result {
+		if err := r.tryToReconcile(ctx, &instance); err != nil {
+			reqLogger.Error(err, "unable to reconcile GerritGroupMember")
+			instance.Status.Value = err.Error()
+
+			expRequeueTime := helper.SetFailureCount(&instance)
+
+			requeueTime, isSet := getSyncInterval(syncIntervalEnv)
+			if !isSet {
+				reqLogger.Info("Unable to get sync interval from env. Requeue time will be set using the exponential formula")
+
+				requeueTime = expRequeueTime
+			}
+
+			reqLogger.Info("Requeue time", "time", requeueTime.String())
+
+			return reconcile.Result{RequeueAfter: requeueTime}
 		}
 
-		return reconcile.Result{}, errors.Wrap(err, "unable to get GerritGroupMember instance")
-	}
+		helper.SetSuccessStatus(&instance)
 
-	defer func() {
-		if err := r.client.Status().Update(context.Background(), &instance); err != nil {
-			reqLogger.Error(err, "unable to update instance status")
-		}
-	}()
-
-	if err := r.tryToReconcile(ctx, &instance); err != nil {
-		reqLogger.Error(err, "unable to reconcile GerritGroupMember")
-		instance.Status.Value = err.Error()
-
-		expRequeueTime := helper.SetFailureCount(&instance)
-
-		constTimeout, isSet := getSyncInterval(syncIntervalEnv)
-		if !isSet {
-			reqLogger.Info("Unable to get sync interval from env. Requeue time will be set using the exponential formula")
-			reqLogger.Info("Requeue time", "time", expRequeueTime.String())
-
-			return reconcile.Result{RequeueAfter: expRequeueTime}, nil
-		}
-
-		reqLogger.Info("Requeue time", "time", constTimeout.String())
-
-		return reconcile.Result{RequeueAfter: constTimeout}, nil
-	}
-
-	helper.SetSuccessStatus(&instance)
-
-	return
+		return reconcile.Result{}
+	})
 }
 
 func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.GerritGroupMember) error {
@@ -132,8 +119,10 @@ func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.Gerr
 		return errors.Wrap(err, "unable to init gerrit client")
 	}
 
-	if err := cl.AddUserToGroup(instance.Spec.GroupID, instance.Spec.AccountID); err != nil {
-		return errors.Wrap(err, "unable to add user to group")
+	if instance.GetDeletionTimestamp().IsZero() {
+		if err := cl.AddUserToGroup(instance.Spec.GroupID, instance.Spec.AccountID); err != nil {
+			return errors.Wrap(err, "unable to add user to group")
+		}
 	}
 
 	if err := helper.TryToDelete(ctx, r.client, instance, finalizerName, r.makeDeletionFunc(cl, instance)); err != nil {
@@ -145,7 +134,8 @@ func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.Gerr
 
 func (*Reconcile) makeDeletionFunc(cl gerritClient.ClientInterface, instance *gerritApi.GerritGroupMember) func() error {
 	return func() error {
-		if err := cl.DeleteUserFromGroup(instance.Spec.GroupID, instance.Spec.AccountID); err != nil {
+		err := cl.DeleteUserFromGroup(instance.Spec.GroupID, instance.Spec.AccountID)
+		if err != nil && !gerritClient.IsErrDoesNotExist(err) {
 			return errors.Wrap(err, "unable to delete user from group")
 		}
 

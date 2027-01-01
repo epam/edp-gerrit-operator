@@ -120,12 +120,8 @@ func TestReconcile_Reconcile_UpdateProject(t *testing.T) {
 
 	prj := gerritApi.GerritProject{
 		ObjectMeta: metaV1.ObjectMeta{
-			Namespace:  "ns",
-			Name:       "prj1",
-			Finalizers: []string{"test_fake_finalizer"},
-			DeletionTimestamp: &metaV1.Time{
-				Time: time.Now(),
-			},
+			Namespace: "ns",
+			Name:      "prj1",
 		},
 		Spec: gerritApi.GerritProjectSpec{
 			Name: "sprj1",
@@ -145,7 +141,6 @@ func TestReconcile_Reconcile_UpdateProject(t *testing.T) {
 
 	clientMock.On("GetProject", prj.Spec.Name).Return(&gerritClient.Project{}, nil)
 	clientMock.On("UpdateProject", &gerritClient.Project{Name: prj.Spec.Name}).Return(nil).Once()
-	clientMock.On("DeleteProject", prj.Spec.Name).Return(nil).Once()
 	serviceMock.On("GetRestClient", &g).Return(&clientMock, nil)
 
 	logger := commonmock.NewLogr()
@@ -185,24 +180,6 @@ func TestReconcile_Reconcile_UpdateProject(t *testing.T) {
 	}
 
 	if !strings.Contains(err.Error(), "update fatal") {
-		t.Fatalf("wrong error returnded: %s", err.Error())
-	}
-
-	clientMock.On("UpdateProject", &gerritClient.Project{Name: prj.Spec.Name}).Return(nil).Once()
-	clientMock.On("DeleteProject", prj.Spec.Name).Return(errors.New("deletion fatal")).Once()
-
-	_, err = rcn.Reconcile(context.Background(),
-		reconcile.Request{NamespacedName: types.NamespacedName{
-			Name: prj.Name, Namespace: prj.Namespace,
-		}})
-	require.NoError(t, err)
-
-	err = loggerSink.LastError()
-	if err == nil {
-		t.Fatal("no error logged")
-	}
-
-	if !strings.Contains(err.Error(), "deletion fatal") {
 		t.Fatalf("wrong error returnded: %s", err.Error())
 	}
 
@@ -272,7 +249,7 @@ func TestReconcile_Reconcile_FailureGetClient(t *testing.T) {
 			DeletionTimestamp: &metaV1.Time{
 				Time: time.Now(),
 			},
-			Finalizers: []string{"test_fake_finalizer"},
+			Finalizers: []string{finalizerName},
 		},
 		Spec: gerritApi.GerritProjectSpec{
 			Name: "sprj1",

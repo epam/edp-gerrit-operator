@@ -8,7 +8,6 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
-	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -87,31 +86,20 @@ func (r *Reconcile) Reconcile(ctx context.Context, request reconcile.Request) (r
 	reqLogger.V(2).Info("Reconciling GerritProjectAccess has been started")
 
 	var instance gerritApi.GerritProjectAccess
-	if err := r.client.Get(context.TODO(), request.NamespacedName, &instance); err != nil {
-		if k8sErrors.IsNotFound(err) {
-			return
+
+	return helper.ReconcileInstance(ctx, r.client, request.NamespacedName, &instance, finalizerName, reqLogger, func() reconcile.Result {
+		if err := r.tryToReconcile(ctx, &instance); err != nil {
+			reqLogger.Error(err, "unable to reconcile GerritProjectAccess")
+			instance.Status.Value = err.Error()
+
+			return reconcile.Result{RequeueAfter: requeueTime}
 		}
 
-		return reconcile.Result{}, errors.Wrap(err, "unable to get GerritProjectAccess instance")
-	}
+		instance.Status.Value = helper.StatusOK
+		instance.Status.Created = true
 
-	defer func() {
-		if err := r.client.Status().Update(context.Background(), &instance); err != nil {
-			reqLogger.Error(err, "unable to update instance status")
-		}
-	}()
-
-	if err := r.tryToReconcile(ctx, &instance); err != nil {
-		reqLogger.Error(err, "unable to reconcile GerritProjectAccess")
-		instance.Status.Value = err.Error()
-
-		return reconcile.Result{RequeueAfter: requeueTime}, nil
-	}
-
-	instance.Status.Value = helper.StatusOK
-	instance.Status.Created = true
-
-	return
+		return reconcile.Result{}
+	})
 }
 
 func prepareAccessInfo(references []gerritApi.Reference) []gerritClient.AccessInfo {
@@ -138,6 +126,21 @@ func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.Gerr
 		return errors.Wrap(err, "unable to init gerrit client")
 	}
 
+	if instance.GetDeletionTimestamp().IsZero() {
+		if err := applyAccess(cl, instance); err != nil {
+			return err
+		}
+	}
+
+	if err := helper.TryToDelete(ctx, r.client, instance, finalizerName,
+		r.makeDeletionFunc(cl, instance.Spec.ProjectName, instance.Spec.References)); err != nil {
+		return errors.Wrap(err, "error during TryToDelete")
+	}
+
+	return nil
+}
+
+func applyAccess(cl gerritClient.ClientInterface, instance *gerritApi.GerritProjectAccess) error {
 	if len(instance.Spec.References) > 0 && !instance.Status.Created {
 		if err := cl.AddAccessRights(instance.Spec.ProjectName, prepareAccessInfo(instance.Spec.References)); err != nil {
 			return errors.Wrap(err, "unable to add access rights")
@@ -154,11 +157,6 @@ func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.Gerr
 		}
 	}
 
-	if err := helper.TryToDelete(ctx, r.client, instance, finalizerName,
-		r.makeDeletionFunc(cl, instance.Spec.ProjectName, instance.Spec.References)); err != nil {
-		return errors.Wrap(err, "error during TryToDelete")
-	}
-
 	return nil
 }
 
@@ -166,7 +164,8 @@ func (*Reconcile) makeDeletionFunc(gc gerritClient.ClientInterface, projectName 
 	refs []gerritApi.Reference,
 ) func() error {
 	return func() error {
-		if err := gc.DeleteAccessRights(projectName, prepareAccessInfo(refs)); err != nil {
+		err := gc.DeleteAccessRights(projectName, prepareAccessInfo(refs))
+		if err != nil && !gerritClient.IsErrDoesNotExist(err) {
 			return errors.Wrap(err, "unable to delete access rights")
 		}
 

@@ -13,10 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	coreV1 "k8s.io/api/core/v1"
+	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	utilRuntime "k8s.io/apimachinery/pkg/util/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -179,6 +181,40 @@ func (s *ControllerTestSuite) TestReconcileDelete() {
 	assert.NoError(s.T(), loggerSink.LastError())
 
 	assert.Equal(s.T(), result.RequeueAfter, time.Second*helper.DefaultRequeueTime)
+}
+
+func (s *ControllerTestSuite) TestReconcileDeleteLastFinalizer() {
+	ctx := context.Background()
+
+	s.mergeRequest.Finalizers = []string{finalizerName}
+	s.mergeRequest.Status.ChangeID = "change321"
+
+	fakeClient := fake.NewClientBuilder().WithStatusSubresource(s.mergeRequest).WithScheme(s.scheme).WithObjects(s.rootGerrit, s.mergeRequest).Build()
+	s.Require().NoError(fakeClient.Delete(ctx, s.mergeRequest))
+
+	s.gerritClient.On("ChangeGet", s.mergeRequest.Status.ChangeID).
+		Return(&gerritClient.Change{Status: StatusMerged}, nil)
+
+	rec := Reconcile{
+		k8sClient: fakeClient,
+		service:   s.gerritService,
+		log:       s.logger,
+		getGerritClient: func(context.Context, *gerritApi.GerritMergeRequest) (GerritClient, error) {
+			return s.gerritClient, nil
+		},
+	}
+	key := client.ObjectKeyFromObject(s.mergeRequest)
+
+	result, err := rec.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+	s.Require().NoError(err)
+	s.Zero(result)
+
+	loggerSink, ok := s.logger.GetSink().(*commonmock.Logger)
+	s.Require().True(ok)
+	s.NoError(loggerSink.LastError())
+
+	err = fakeClient.Get(ctx, key, &gerritApi.GerritMergeRequest{})
+	s.True(k8sErrors.IsNotFound(err), "the object is not deleted: %v", err)
 }
 
 func (s *ControllerTestSuite) TestReconcileCheckStatus() {
