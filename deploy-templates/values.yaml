@@ -78,7 +78,7 @@ gerrit:
     size: 1Gi
     # --  Storageclass for Gerrit data volume
     # class: gp2
-  # --  Base path for Nexus URL
+  # --  Base path for Gerrit URL, without a leading or trailing slash, for example "gerrit"
   basePath: ""
   annotations: {}
   nodeSelector: {}
@@ -89,8 +89,8 @@ gerrit:
     # -- Annotations of the Ingress or OpenShift Route. proxy-body-size "0": no body limit. The ingress-nginx default (1m) rejects larger Git pushes with 413. To keep a limit, set a size, for example "512m"
     annotations:
       nginx.ingress.kubernetes.io/proxy-body-size: "0"
-    # -- pathType of the Ingress path: Prefix, Exact or ImplementationSpecific
-    pathType: Prefix
+    # -- pathType of the Ingress path: Prefix, Exact or ImplementationSpecific. Empty: ImplementationSpecific with gerrit.basePath, Prefix without it. With gerrit.basePath the path is a regular expression, which ingress-nginx refuses with Prefix and Exact by default
+    pathType: ""
     # -- IngressClass name, for example "nginx". Empty: the field is not set
     ingressClassName: ""
     # -- TLS of the Ingress. Helm template expressions in it are evaluated

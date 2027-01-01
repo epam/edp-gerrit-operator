@@ -25,7 +25,7 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | annotations | object | `{}` |  |
 | gerrit.affinity | object | `{}` |  |
 | gerrit.annotations | object | `{}` |  |
-| gerrit.basePath | string | `""` | Base path for Nexus URL |
+| gerrit.basePath | string | `""` | Base path for Gerrit URL, without a leading or trailing slash, for example "gerrit" |
 | gerrit.caCerts.enabled | bool | `false` | Flag for enabling additional CA certificates |
 | gerrit.caCerts.image | string | `"adoptopenjdk/openjdk11:alpine"` | Change init CA certificates container image |
 | gerrit.caCerts.secret | string | `"secret-name"` | Name of the secret containing additional CA certificates |
@@ -36,7 +36,7 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | gerrit.imagePullSecrets | string | `nil` | Secrets to pull from private Docker registry; |
 | gerrit.ingress.annotations | object | `{"nginx.ingress.kubernetes.io/proxy-body-size":"0"}` | Annotations of the Ingress or OpenShift Route. proxy-body-size "0": no body limit. The ingress-nginx default (1m) rejects larger Git pushes with 413. To keep a limit, set a size, for example "512m" |
 | gerrit.ingress.ingressClassName | string | `""` | IngressClass name, for example "nginx". Empty: the field is not set |
-| gerrit.ingress.pathType | string | `"Prefix"` | pathType of the Ingress path: Prefix, Exact or ImplementationSpecific |
+| gerrit.ingress.pathType | string | `""` | pathType of the Ingress path: Prefix, Exact or ImplementationSpecific. Empty: ImplementationSpecific with gerrit.basePath, Prefix without it. With gerrit.basePath the path is a regular expression, which ingress-nginx refuses with Prefix and Exact by default |
 | gerrit.ingress.tls | list | `[]` | TLS of the Ingress. Helm template expressions in it are evaluated |
 | gerrit.javaOptions | string | `""` | Values to add to JAVA_OPTIONS |
 | gerrit.name | string | `"gerrit"` | Gerrit name |
