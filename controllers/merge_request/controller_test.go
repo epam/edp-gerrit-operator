@@ -30,25 +30,22 @@ import (
 	gerritClient "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit"
 	gerritClientMocks "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit/mocks"
 	"github.com/epam/edp-gerrit-operator/v2/pkg/client/git"
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit"
 )
 
 type ControllerTestSuite struct {
 	suite.Suite
-	gerritService *gmock.Interface
-	logger        logr.Logger
-	gitClient     *gmock.GitClient
-	gerritClient  *gerritClientMocks.ClientInterface
-	scheme        *runtime.Scheme
-	rootGerrit    *gerritApi.Gerrit
-	mergeRequest  *gerritApi.GerritMergeRequest
+	logger       logr.Logger
+	gitClient    *gmock.GitClient
+	gerritClient *gerritClientMocks.ClientInterface
+	scheme       *runtime.Scheme
+	rootGerrit   *gerritApi.Gerrit
+	mergeRequest *gerritApi.GerritMergeRequest
 }
 
 func (s *ControllerTestSuite) SetupTest() {
 	s.scheme = runtime.NewScheme()
 	utilRuntime.Must(gerritApi.AddToScheme(s.scheme))
 
-	s.gerritService = &gmock.Interface{}
 	s.logger = commonmock.NewLogr()
 	s.gitClient = &gmock.GitClient{}
 	s.gerritClient = &gerritClientMocks.ClientInterface{}
@@ -71,7 +68,6 @@ func (s *ControllerTestSuite) SetupTest() {
 }
 
 func (s *ControllerTestSuite) TearDownTest() {
-	s.gerritService.AssertExpectations(s.T())
 	s.gitClient.AssertExpectations(s.T())
 	s.gerritClient.AssertExpectations(s.T())
 }
@@ -88,9 +84,8 @@ func (s *ControllerTestSuite) TestReconcileSetAuthorFailure() {
 
 	rec := Reconcile{
 		k8sClient: fakeClient,
-		service:   s.gerritService,
 		log:       s.logger,
-		getGitClient: func(ctx context.Context, child gerrit.Child, workDir string) (GitClient, error) {
+		getGitClient: func(*gerritApi.Gerrit) (GitClient, error) {
 			return s.gitClient, nil
 		},
 	}
@@ -129,9 +124,8 @@ func (s *ControllerTestSuite) TestReconcile() {
 
 	rec := Reconcile{
 		k8sClient: fakeClient,
-		service:   s.gerritService,
 		log:       s.logger,
-		getGitClient: func(ctx context.Context, child gerrit.Child, workDir string) (GitClient, error) {
+		getGitClient: func(*gerritApi.Gerrit) (GitClient, error) {
 			return s.gitClient, nil
 		},
 	}
@@ -153,7 +147,7 @@ func (s *ControllerTestSuite) TestReconcile() {
 func (s *ControllerTestSuite) TestReconcileDelete() {
 	deleteMergeRequest := s.mergeRequest.DeepCopy()
 	deleteMergeRequest.DeletionTimestamp = &metaV1.Time{Time: time.Now()}
-	deleteMergeRequest.Finalizers = []string{"test_fake_finalizer"}
+	deleteMergeRequest.Finalizers = []string{finalizerName}
 	deleteMergeRequest.Status.ChangeID = "change321"
 
 	fakeClient := fake.NewClientBuilder().WithStatusSubresource(&gerritApi.GerritMergeRequest{}).WithScheme(s.scheme).WithRuntimeObjects(s.rootGerrit, deleteMergeRequest).Build()
@@ -164,9 +158,8 @@ func (s *ControllerTestSuite) TestReconcileDelete() {
 
 	rec := Reconcile{
 		k8sClient: fakeClient,
-		service:   s.gerritService,
 		log:       s.logger,
-		getGerritClient: func(ctx context.Context, child *gerritApi.GerritMergeRequest) (GerritClient, error) {
+		getGerritClient: func(context.Context, *gerritApi.GerritMergeRequest) (GerritClient, error) {
 			return s.gerritClient, nil
 		},
 	}
@@ -182,7 +175,7 @@ func (s *ControllerTestSuite) TestReconcileDelete() {
 
 	assert.NoError(s.T(), loggerSink.LastError())
 
-	assert.Equal(s.T(), result.RequeueAfter, time.Second*helper.DefaultRequeueTime)
+	assert.Zero(s.T(), result)
 }
 
 func (s *ControllerTestSuite) TestReconcileDeleteLastFinalizer() {
@@ -199,7 +192,6 @@ func (s *ControllerTestSuite) TestReconcileDeleteLastFinalizer() {
 
 	rec := Reconcile{
 		k8sClient: fakeClient,
-		service:   s.gerritService,
 		log:       s.logger,
 		getGerritClient: func(context.Context, *gerritApi.GerritMergeRequest) (GerritClient, error) {
 			return s.gerritClient, nil
@@ -231,9 +223,8 @@ func (s *ControllerTestSuite) TestReconcileCheckStatus() {
 
 	rec := Reconcile{
 		k8sClient: fakeClient,
-		service:   s.gerritService,
 		log:       s.logger,
-		getGerritClient: func(ctx context.Context, child *gerritApi.GerritMergeRequest) (GerritClient, error) {
+		getGerritClient: func(context.Context, *gerritApi.GerritMergeRequest) (GerritClient, error) {
 			return s.gerritClient, nil
 		},
 	}
@@ -303,9 +294,8 @@ func (s *ControllerTestSuite) TestConfigMap() {
 
 	rec := Reconcile{
 		k8sClient: fakeClient,
-		service:   s.gerritService,
 		log:       s.logger,
-		getGitClient: func(ctx context.Context, child gerrit.Child, workDir string) (GitClient, error) {
+		getGitClient: func(*gerritApi.Gerrit) (GitClient, error) {
 			return s.gitClient, nil
 		},
 	}
@@ -333,9 +323,8 @@ func (s *ControllerTestSuite) TestReconcileCheckStatusFailure() {
 
 	rec := Reconcile{
 		k8sClient: fakeClient,
-		service:   s.gerritService,
 		log:       s.logger,
-		getGerritClient: func(ctx context.Context, child *gerritApi.GerritMergeRequest) (GerritClient, error) {
+		getGerritClient: func(context.Context, *gerritApi.GerritMergeRequest) (GerritClient, error) {
 			return s.gerritClient, nil
 		},
 	}

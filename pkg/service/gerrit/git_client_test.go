@@ -1,97 +1,59 @@
 package gerrit
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	coreV1 "k8s.io/api/core/v1"
+	"github.com/stretchr/testify/require"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	utilRuntime "k8s.io/apimachinery/pkg/util/runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 	mock "github.com/epam/edp-gerrit-operator/v2/mock/platform"
 )
 
-type testChild struct{}
-
-func (testChild) GetNamespace() string {
-	return "ns"
-}
-
-func (testChild) OwnerName() string {
-	return "gerrit"
-}
-
-func TestComponentService_GetGitClient_Failure(t *testing.T) {
-	sch := runtime.NewScheme()
-	plt := mock.PlatformService{}
-
-	err := coreV1.AddToScheme(sch)
-	assert.NoError(t, err)
-	utilRuntime.Must(gerritApi.AddToScheme(sch))
-
-	s := ComponentService{
-		PlatformService: &plt,
-		k8sScheme:       sch,
-		client:          fake.NewClientBuilder().WithStatusSubresource(&gerritApi.Gerrit{}).WithScheme(sch).Build(),
-	}
-
-	testCh := testChild{}
-
-	_, err = s.GetGitClient(context.Background(), testCh, "")
-	assert.Error(t, err)
-	assert.EqualError(t, err,
-		"unable to get parent gerrit: gerrits.v2.edp.epam.com \"gerrit\" not found")
-
-	rootGerrit := gerritApi.Gerrit{ObjectMeta: metaV1.ObjectMeta{
-		Name:      testCh.OwnerName(),
-		Namespace: testCh.GetNamespace(),
-	}}
-	s.client = fake.NewClientBuilder().WithStatusSubresource(&gerritApi.Gerrit{}).WithScheme(sch).WithRuntimeObjects(&rootGerrit).Build()
-	plt.On("GetSecretData", testCh.GetNamespace(), fmt.Sprintf("%v-admin-password", rootGerrit.Name)).
-		Return(nil, errors.New("secret fatal")).Once()
-
-	_, err = s.GetGitClient(context.Background(), testCh, "")
-	assert.Error(t, err)
-	assert.EqualError(t, err,
-		"Failed to get Gerrit admin password from secret for ns/gerrit: Failed to get Secret gerrit-admin-password for ns/gerrit: secret fatal")
-
-	plt.AssertExpectations(t)
-}
-
 func TestComponentService_GetGitClient(t *testing.T) {
-	sch := runtime.NewScheme()
-	plt := mock.PlatformService{}
+	secretErr, endpointErr := errors.New("secret fatal"), errors.New("endpoint fatal")
 
-	err := coreV1.AddToScheme(sch)
-	assert.NoError(t, err)
-	utilRuntime.Must(gerritApi.AddToScheme(sch))
-
-	testCh := testChild{}
-	rootGerrit := gerritApi.Gerrit{ObjectMeta: metaV1.ObjectMeta{
-		Name:      testCh.OwnerName(),
-		Namespace: testCh.GetNamespace(),
-	}}
-
-	s := ComponentService{
-		PlatformService: &plt,
-		k8sScheme:       sch,
-		client:          fake.NewClientBuilder().WithStatusSubresource(&gerritApi.Gerrit{}).WithScheme(sch).WithRuntimeObjects(&rootGerrit).Build(),
-		runningInClusterFunc: func() bool {
-			return true
-		},
+	tests := []struct {
+		name         string
+		restAPIURL   string
+		secretErr    error
+		wantBaseURL  string
+		wantErr      error
+		wantErrorMsg string
+	}{
+		{name: "REST address of the Gerrit resource", restAPIURL: "https://gerrit.example.com/a/", wantBaseURL: "https://gerrit.example.com/a"},
+		{name: "password Secret is not read", secretErr: secretErr, wantErr: secretErr, wantErrorMsg: "Failed to get Gerrit admin password from secret for ns/gerrit"},
+		{name: "external endpoint is not read", wantErr: endpointErr, wantErrorMsg: "Failed to get Gerrit REST API URL ns/gerrit"},
 	}
 
-	plt.On("GetSecretData", testCh.GetNamespace(), fmt.Sprintf("%v-admin-password", rootGerrit.Name)).
-		Return(map[string][]byte{"password": []byte("secret")}, nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			platform := mock.NewPlatformService(t)
+			platform.On("GetSecretData", "ns", "gerrit-admin-password").
+				Return(map[string][]byte{"password": []byte("secret")}, tt.secretErr)
 
-	_, err = s.GetGitClient(context.Background(), testCh, "")
-	assert.NoError(t, err)
+			if errors.Is(tt.wantErr, endpointErr) {
+				platform.On("GetExternalEndpoint", "ns", "gerrit").Return("", "", endpointErr)
+			}
 
-	plt.AssertExpectations(t)
+			s := ComponentService{PlatformService: platform, runningInClusterFunc: func() bool { return false }}
+			instance := &gerritApi.Gerrit{
+				ObjectMeta: metaV1.ObjectMeta{Name: "gerrit", Namespace: "ns"},
+				Spec:       gerritApi.GerritSpec{RestAPIUrl: tt.restAPIURL},
+			}
+
+			cl, err := s.GetGitClient(instance, t.TempDir())
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.ErrorContains(t, err, tt.wantErrorMsg)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantBaseURL, cl.GerritBaseURL())
+		})
+	}
 }

@@ -1,7 +1,6 @@
 package mergerequest
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,17 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 	coreV1 "k8s.io/api/core/v1"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	commonmock "github.com/epam/edp-common/pkg/mock"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 	"github.com/epam/edp-gerrit-operator/v2/controllers/helper"
 	"github.com/epam/edp-gerrit-operator/v2/pkg/client/git"
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit"
 )
 
 const (
@@ -51,6 +45,41 @@ type localGitClient struct {
 	*git.Client
 	fileChanges  int
 	mergeOptions [][]string
+	pushes       int
+	beforeClone  func()
+	beforePush   func()
+	pushErr      error
+	removeErr    error
+}
+
+func (c *localGitClient) Clone(projectName string) (string, error) {
+	if c.beforeClone != nil {
+		c.beforeClone()
+	}
+
+	return c.Client.Clone(projectName)
+}
+
+func (c *localGitClient) Push(projectName, remote string, refSpecs ...string) (string, error) {
+	c.pushes++
+
+	if c.beforePush != nil {
+		c.beforePush()
+	}
+
+	if c.pushErr != nil {
+		return "", c.pushErr
+	}
+
+	return c.Client.Push(projectName, remote, refSpecs...)
+}
+
+func (c *localGitClient) RemoveClone(projectName string) error {
+	if c.removeErr != nil {
+		return c.removeErr
+	}
+
+	return c.Client.RemoveClone(projectName)
 }
 
 func (c *localGitClient) Merge(projectName, sourceBranch, targetBranch string, options ...string) error {
@@ -180,42 +209,17 @@ func (f *projectFixture) reconcileSpec(
 ) (gerritApi.GerritMergeRequestStatus, reconcile.Result) {
 	t.Helper()
 
-	spec.AuthorName, spec.AuthorEmail = "John Doe", "john@example.com"
-
-	scheme := runtime.NewScheme()
-	require.NoError(t, gerritApi.AddToScheme(scheme))
-	require.NoError(t, coreV1.AddToScheme(scheme))
-
 	changes := &coreV1.ConfigMap{
-		ObjectMeta: metaV1.ObjectMeta{Name: changesConfigMap, Namespace: "ns"},
+		ObjectMeta: metaV1.ObjectMeta{Name: changesConfigMap, Namespace: testNamespace},
 		Data:       changesData,
 	}
 
-	mergeRequest := &gerritApi.GerritMergeRequest{
-		ObjectMeta: metaV1.ObjectMeta{Name: "mr", Namespace: "ns"},
-		Spec:       spec,
-	}
+	request := newRequestFixture(t, &gerritApi.GerritMergeRequest{Spec: spec}, interceptor.Funcs{}, newGerrit(testGerrit), changes)
+	request.useGitClient(f.gitClient)
 
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(mergeRequest).
-		WithObjects(mergeRequest, changes).Build()
+	result := request.reconcile(t)
 
-	rec := Reconcile{
-		k8sClient: k8sClient,
-		log:       commonmock.NewLogr(),
-		getGitClient: func(context.Context, gerrit.Child, string) (GitClient, error) {
-			return f.gitClient, nil
-		},
-	}
-
-	key := client.ObjectKeyFromObject(mergeRequest)
-
-	result, err := rec.Reconcile(context.Background(), reconcile.Request{NamespacedName: key})
-	require.NoError(t, err)
-
-	var updated gerritApi.GerritMergeRequest
-	require.NoError(t, k8sClient.Get(context.Background(), key, &updated))
-
-	return updated.Status, result
+	return request.stored(t).Status, result
 }
 
 // pushedCommit returns nil when the review branch does not exist in the origin.

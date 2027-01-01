@@ -7,8 +7,6 @@ import (
 
 	clientgerrit "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit"
 
-	gerrit "github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit"
-
 	git "github.com/epam/edp-gerrit-operator/v2/pkg/client/git"
 
 	mock "github.com/stretchr/testify/mock"
@@ -69,9 +67,9 @@ func (_m *Interface) ExposeConfiguration(ctx context.Context, instance *v1.Gerri
 	return r0, r1
 }
 
-// GetGitClient provides a mock function with given fields: ctx, child, workDir
-func (_m *Interface) GetGitClient(ctx context.Context, child gerrit.Child, workDir string) (*git.Client, error) {
-	ret := _m.Called(ctx, child, workDir)
+// GetGitClient provides a mock function with given fields: instance, workDir
+func (_m *Interface) GetGitClient(instance *v1.Gerrit, workDir string) (*git.Client, error) {
+	ret := _m.Called(instance, workDir)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetGitClient")
@@ -79,19 +77,19 @@ func (_m *Interface) GetGitClient(ctx context.Context, child gerrit.Child, workD
 
 	var r0 *git.Client
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, gerrit.Child, string) (*git.Client, error)); ok {
-		return rf(ctx, child, workDir)
+	if rf, ok := ret.Get(0).(func(*v1.Gerrit, string) (*git.Client, error)); ok {
+		return rf(instance, workDir)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, gerrit.Child, string) *git.Client); ok {
-		r0 = rf(ctx, child, workDir)
+	if rf, ok := ret.Get(0).(func(*v1.Gerrit, string) *git.Client); ok {
+		r0 = rf(instance, workDir)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*git.Client)
 		}
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, gerrit.Child, string) error); ok {
-		r1 = rf(ctx, child, workDir)
+	if rf, ok := ret.Get(1).(func(*v1.Gerrit, string) error); ok {
+		r1 = rf(instance, workDir)
 	} else {
 		r1 = ret.Error(1)
 	}
