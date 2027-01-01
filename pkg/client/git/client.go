@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/go-git/go-git/v5"
@@ -34,7 +35,7 @@ func New(gerritBaseURL, workingDir, username, password string) *Client {
 		workingDir:    workingDir,
 		username:      username,
 		password:      password,
-		gerritBaseURL: gerritBaseURL,
+		gerritBaseURL: strings.TrimRight(gerritBaseURL, "/"),
 	}
 }
 
