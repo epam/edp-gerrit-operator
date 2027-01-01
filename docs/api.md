@@ -963,13 +963,6 @@ GerritSpec defines the desired state of Gerrit.
         </tr>
     </thead>
     <tbody><tr>
-        <td><b>basePath</b></td>
-        <td>string</td>
-        <td>
-          BasePath gerrit http route base path.<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
         <td><b>externalURL</b></td>
         <td>string</td>
         <td>

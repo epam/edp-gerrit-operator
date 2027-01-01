@@ -39,9 +39,6 @@ spec:
           spec:
             description: GerritSpec defines the desired state of Gerrit.
             properties:
-              basePath:
-                description: BasePath gerrit http route base path.
-                type: string
               externalURL:
                 description: ExternalURL gerrit full external url.
                 type: string

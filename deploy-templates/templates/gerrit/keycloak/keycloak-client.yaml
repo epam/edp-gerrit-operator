@@ -16,7 +16,7 @@ spec:
   standardFlowEnabled: true
   webOrigins:
     - >-
-      https://{{if .Values.gerrit.basePath}}{{ .Values.global.dnsWildCard }}{{else}}gerrit-{{ .Release.Namespace }}.{{ .Values.global.dnsWildCard }}{{end}}
+      https://gerrit-{{ .Release.Namespace }}.{{ .Values.global.dnsWildCard }}
   webUrl: >-
-    https://{{if .Values.gerrit.basePath}}{{ .Values.global.dnsWildCard }}{{else}}gerrit-{{ .Release.Namespace }}.{{ .Values.global.dnsWildCard }}{{end}}
+    https://gerrit-{{ .Release.Namespace }}.{{ .Values.global.dnsWildCard }}
 {{end}}

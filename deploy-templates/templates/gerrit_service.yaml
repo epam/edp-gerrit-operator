@@ -9,9 +9,9 @@ metadata:
 spec:
   ports:
     - name: ui
-      port: {{.Values.gerrit.port}}
+      port: 8080
       protocol: TCP
-      targetPort: {{.Values.gerrit.port}}
+      targetPort: 8080
   selector:
     app: {{.Values.gerrit.name}}
   sessionAffinity: None

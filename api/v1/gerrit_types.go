@@ -1,21 +1,13 @@
 package v1
 
 import (
-	"fmt"
-	"path"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit/spec"
 )
 
 // GerritSpec defines the desired state of Gerrit.
 type GerritSpec struct {
 	// RestAPIUrl gerrit http full api url.
 	RestAPIUrl string `json:"restAPIUrl,omitempty"`
-
-	// BasePath gerrit http route base path.
-	BasePath string `json:"basePath,omitempty"`
 
 	// ExternalURL gerrit full external url.
 	ExternalURL string `json:"externalURL,omitempty"`
@@ -66,14 +58,6 @@ type Gerrit struct {
 
 	Spec   GerritSpec   `json:"spec,omitempty"`
 	Status GerritStatus `json:"status,omitempty"`
-}
-
-func (in *GerritSpec) GetBasePath() string {
-	if in.BasePath == "" {
-		return spec.GerritRestApiUrlPath
-	}
-
-	return fmt.Sprintf("%s/", path.Join(in.BasePath, spec.GerritRestApiUrlPath))
 }
 
 // +kubebuilder:object:root=true

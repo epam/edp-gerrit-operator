@@ -12,10 +12,10 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-    host: {{if .Values.gerrit.basePath}}{{.Values.global.dnsWildCard}}{{else}}gerrit-{{ .Release.Namespace }}.{{.Values.global.dnsWildCard}}{{end}}
-    path: /{{.Values.gerrit.basePath}}
+    host: gerrit-{{ .Release.Namespace }}.{{ .Values.global.dnsWildCard }}
+    path: /
     port:
-        targetPort: {{.Values.gerrit.port}}
+        targetPort: 8080
     tls:
         insecureEdgeTerminationPolicy: Redirect
         termination: edge
