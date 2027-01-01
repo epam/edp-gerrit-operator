@@ -18,7 +18,6 @@ import (
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sFake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 	gerritClient "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit"
@@ -101,7 +100,9 @@ func newReconcileEnv(t *testing.T, server *restGerrit, secrets ...*coreV1Api.Sec
 	instance := CreateGerritInstance()
 	instance.Spec.RestAPIUrl = server.URL + "/a/"
 
-	ps, clientset, scheme := newSecretStore(t, secrets...)
+	cl, instance := storeGerrit(t, instance)
+
+	ps, clientset, _ := newSecretStore(t, secrets...)
 	ps.On("GetPods", namespace, mock.Anything).Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, 1)}, nil)
 	ps.On("ExecInPod", namespace, mock.Anything, mock.Anything).Return(strings.NewReader(""), nil, nil)
 
@@ -109,7 +110,7 @@ func newReconcileEnv(t *testing.T, server *restGerrit, secrets ...*coreV1Api.Sec
 		service: ComponentService{
 			PlatformService: ps,
 			gerritClient:    &gerritClient.Client{},
-			client:          fake.NewClientBuilder().WithScheme(scheme).WithObjects(instance).Build(),
+			client:          cl,
 		},
 		instance:  instance,
 		clientset: clientset,
@@ -119,7 +120,7 @@ func newReconcileEnv(t *testing.T, server *restGerrit, secrets ...*coreV1Api.Sec
 func (e *reconcileEnv) reconcile(t *testing.T) {
 	t.Helper()
 
-	require.NoError(t, e.service.Configure(e.instance))
+	require.NoError(t, e.service.Configure(context.Background(), e.instance))
 
 	_, err := e.service.ExposeConfiguration(context.Background(), e.instance)
 	require.NoError(t, err)

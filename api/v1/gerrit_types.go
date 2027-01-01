@@ -21,6 +21,14 @@ type GerritSpec struct {
 	ExternalURL string `json:"externalURL,omitempty"`
 }
 
+// +kubebuilder:validation:Enum=pending;complete
+type AllProjectsSetupState string
+
+const (
+	AllProjectsSetupPending  AllProjectsSetupState = "pending"
+	AllProjectsSetupComplete AllProjectsSetupState = "complete"
+)
+
 // GerritStatus defines the observed state of Gerrit.
 type GerritStatus struct {
 	ExternalUrl string `json:"externalUrl"`
@@ -33,6 +41,18 @@ type GerritStatus struct {
 
 	// +optional
 	Status string `json:"status,omitempty"`
+
+	// AllProjectsSetup is the state of the setup of the All-Projects project: its groups, access rules and webhooks.
+	// pending: the setup started and did not end. The operator runs it again at each reconcile.
+	// complete: the setup ended, or Gerrit had its default groups before the operator wrote this field.
+	// A complete setup runs again only for a Gerrit with new data.
+	// +optional
+	AllProjectsSetup AllProjectsSetupState `json:"allProjectsSetup,omitempty"`
+
+	// Error is the text of the last failure of the setup or of the step that exposes the configuration.
+	// It is empty after a reconcile with no failure.
+	// +optional
+	Error string `json:"error,omitempty"`
 }
 
 // +kubebuilder:object:root=true

@@ -177,7 +177,7 @@ func (s *K8SService) ExecInPod(namespace, podName string, command []string) (std
 
 	exec, err := remotecommand.NewSPDYExecutor(restConfig, "POST", req.URL())
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to connect to the %q server: %w", req.URL(), err)
+		return nil, nil, fmt.Errorf("failed to create the executor for pod %q: %w", podName, err)
 	}
 
 	stdoutBuffer, stderrBuffer := new(bytes.Buffer), new(bytes.Buffer)
@@ -189,6 +189,11 @@ func (s *K8SService) ExecInPod(namespace, podName string, command []string) (std
 		Tty:    false,
 	})
 	if err != nil {
+		// A connection error has the URL of the request, with the complete command in the query.
+		if query := "?" + req.URL().RawQuery; strings.Contains(err.Error(), query) {
+			err = errors.New(strings.ReplaceAll(err.Error(), query, ""))
+		}
+
 		err = fmt.Errorf("failed to execute shell-style stream: %w", err)
 
 		if output := errorOutput(stderrBuffer.Bytes()); output != "" {

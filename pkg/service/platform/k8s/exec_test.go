@@ -77,6 +77,14 @@ func (c podCommandResult) serve(w http.ResponseWriter, r *http.Request) error {
 func newExecService(t *testing.T, result podCommandResult) *K8SService {
 	t.Helper()
 
+	return newExecServiceWithHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, result.serve(w, r))
+	})
+}
+
+func newExecServiceWithHandler(t *testing.T, execHandler http.HandlerFunc) *K8SService {
+	t.Helper()
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/namespaces/ns/pods/gerrit", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -87,9 +95,7 @@ func newExecService(t *testing.T, result podCommandResult) *K8SService {
 			Spec:       coreV1Api.PodSpec{Containers: []coreV1Api.Container{{Name: "gerrit"}}},
 		}))
 	})
-	mux.HandleFunc("POST /api/v1/namespaces/ns/pods/gerrit/exec", func(w http.ResponseWriter, r *http.Request) {
-		assert.NoError(t, result.serve(w, r))
-	})
+	mux.HandleFunc("POST /api/v1/namespaces/ns/pods/gerrit/exec", execHandler)
 
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -174,4 +180,13 @@ func TestK8SService_ExecInPod_Error(t *testing.T) {
 			assert.Equal(t, 17, exitErr.ExitStatus())
 		})
 	}
+}
+
+func TestK8SService_ExecInPod_ConnectionError(t *testing.T) {
+	svc := newExecServiceWithHandler(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+
+	_, _, err := svc.ExecInPod("ns", "gerrit", []string{"/bin/sh", "-c", "echo script"})
+	require.ErrorContains(t, err, "pods/gerrit/exec")
+	assert.ErrorContains(t, err, "EOF")
+	assert.NotContains(t, err.Error(), "script")
 }

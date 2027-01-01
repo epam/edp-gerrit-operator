@@ -21,17 +21,17 @@ type Interface struct {
 	mock.Mock
 }
 
-// Configure provides a mock function with given fields: instance
-func (_m *Interface) Configure(instance *v1.Gerrit) error {
-	ret := _m.Called(instance)
+// Configure provides a mock function with given fields: ctx, instance
+func (_m *Interface) Configure(ctx context.Context, instance *v1.Gerrit) error {
+	ret := _m.Called(ctx, instance)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Configure")
 	}
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(*v1.Gerrit) error); ok {
-		r0 = rf(instance)
+	if rf, ok := ret.Get(0).(func(context.Context, *v1.Gerrit) error); ok {
+		r0 = rf(ctx, instance)
 	} else {
 		r0 = ret.Error(0)
 	}

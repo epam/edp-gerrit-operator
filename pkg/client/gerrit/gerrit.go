@@ -320,7 +320,7 @@ func (gc *Client) InitAllProjects(instance *gerritApi.Gerrit, k8sService platfor
 	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
 		[]string{path, containerFlag, fmt.Sprintf("echo \"%v\" > /tmp/scripts/init-all-projects.sh", string(initAllProjectsScript))})
 	if err != nil {
-		return errors.Wrapf(err, "Failed to create init-all-projects.sh script inside gerrit pod")
+		return errors.Wrapf(err, "Failed to add content to init-all-projects.sh script inside gerrit pod")
 	}
 
 	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,

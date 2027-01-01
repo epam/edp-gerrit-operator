@@ -7,12 +7,16 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
+	"k8s.io/apimachinery/pkg/api/equality"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
@@ -79,7 +83,7 @@ type ReconcileGerrit struct {
 
 func (r *ReconcileGerrit) SetupWithManager(mgr ctrl.Manager) error {
 	err := ctrl.NewControllerManagedBy(mgr).
-		For(&gerritApi.Gerrit{}).
+		For(&gerritApi.Gerrit{}, builder.WithPredicates(errorTextPredicate())).
 		Complete(r)
 	if err != nil {
 		return fmt.Errorf("failed to setup Gerrit controller: %w", err)
@@ -156,17 +160,30 @@ func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Reque
 		}
 	}
 
-	var finalRequeueAfterTimeout time.Duration
+	var (
+		finalRequeueAfterTimeout time.Duration
+		finalErrorText           string
+	)
 
-	err = r.service.Configure(instance)
+	err = r.service.Configure(ctx, instance)
+	if k8sErrors.IsConflict(err) {
+		log.Info("Gerrit object is older than the stored one", "reason", err.Error())
+		return reconcile.Result{RequeueAfter: RequeueTime10}, nil
+	}
+
 	if err != nil {
 		log.Error(err, "Gerrit configuration has been failed.")
 
+		err = fmt.Errorf("failed to configure Gerrit: %w", err)
+
 		if !gerrit.IsErrUserNotFound(err) {
-			return reconcile.Result{}, fmt.Errorf("failed to configure Gerrit: %w", err)
+			r.storeFailure(ctx, instance, err)
+
+			return reconcile.Result{}, err
 		}
 
 		finalRequeueAfterTimeout = requeueTime60
+		finalErrorText = err.Error()
 	}
 
 	dIsReady, err = r.service.IsDeploymentReady(instance)
@@ -208,6 +225,8 @@ func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Reque
 	exposedInstance, err := r.service.ExposeConfiguration(ctx, instance)
 	if err != nil {
 		log.Error(err, "error while exposing configuration", "name", instance.Name)
+		r.storeFailure(ctx, instance, fmt.Errorf("failed to expose the configuration of Gerrit: %w", err))
+
 		return reconcile.Result{RequeueAfter: RequeueTime10}, nil
 	}
 
@@ -230,6 +249,12 @@ func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Reque
 			log.Error(err, updatingStatusErr, status, exposedInstance.Status.Status)
 			return reconcile.Result{RequeueAfter: RequeueTime10}, nil
 		}
+	}
+
+	err = r.updateErrorStatus(ctx, exposedInstance, finalErrorText)
+	if err != nil {
+		log.Error(err, updatingStatusErr, status, exposedInstance.Status.Status)
+		return reconcile.Result{RequeueAfter: requeueTime30}, nil
 	}
 
 	err = r.updateAvailableStatus(ctx, exposedInstance, true)
@@ -268,6 +293,44 @@ func (r ReconcileGerrit) updateAvailableStatus(ctx context.Context, instance *ge
 		instance.Status.Available = value
 		instance.Status.LastTimeUpdated = metav1.Now()
 	})
+}
+
+func (r ReconcileGerrit) storeFailure(ctx context.Context, instance *gerritApi.Gerrit, failure error) {
+	if err := r.updateErrorStatus(ctx, instance, failure.Error()); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, updatingStatusErr, status, instance.Status.Status)
+	}
+}
+
+func (r ReconcileGerrit) updateErrorStatus(ctx context.Context, instance *gerritApi.Gerrit, text string) error {
+	if instance.Status.Error == text {
+		return nil
+	}
+
+	return r.updateStatusWithRetry(ctx, instance, func() {
+		instance.Status.Error = text
+	})
+}
+
+// The operator writes the error text after a failure. A reconcile for that update has no backoff.
+func errorTextPredicate() predicate.Predicate {
+	withoutErrorText := func(object client.Object) *gerritApi.Gerrit {
+		instance, ok := object.DeepCopyObject().(*gerritApi.Gerrit)
+		if !ok {
+			return nil
+		}
+
+		instance.Status.Error = ""
+		instance.ResourceVersion = ""
+		instance.ManagedFields = nil
+
+		return instance
+	}
+
+	return predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		resync := e.ObjectOld.GetResourceVersion() == e.ObjectNew.GetResourceVersion()
+
+		return resync || !equality.Semantic.DeepEqual(withoutErrorText(e.ObjectOld), withoutErrorText(e.ObjectNew))
+	}}
 }
 
 // updateStatusWithRetry persists a status mutation, refreshing the object and
