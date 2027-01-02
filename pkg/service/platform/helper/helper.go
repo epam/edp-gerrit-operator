@@ -1,20 +1,8 @@
 package helper
 
-import (
-	"fmt"
-	"os"
-	"path/filepath"
-)
+import "os"
 
 const (
-	DefaultConfigFilesAbsolutePath = "/usr/local/"
-
-	LocalConfigsRelativePath = "configs"
-
-	DefaultScriptsDirectory = "scripts"
-
-	LocalScriptsRelativePath = DefaultConfigFilesAbsolutePath + LocalConfigsRelativePath + "/" + DefaultScriptsDirectory
-
 	RouteHTTPSScheme = "https"
 
 	RouteHTTPScheme = "http"
@@ -29,15 +17,6 @@ func fileExists(filename string) bool {
 	}
 
 	return !info.IsDir()
-}
-
-func GetExecutableFilePath() (string, error) {
-	executableFilePath, err := os.Executable()
-	if err != nil {
-		return "", fmt.Errorf("failed to get path for the executable that started process: %w", err)
-	}
-
-	return filepath.Dir(executableFilePath), nil
 }
 
 func RunningInCluster() bool {

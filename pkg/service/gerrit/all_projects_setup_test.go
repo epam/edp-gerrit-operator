@@ -20,7 +20,6 @@ import (
 	gerritClient "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit"
 	gerritClientMocks "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit/mocks"
 	"github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit/spec"
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/platform"
 )
 
 const (
@@ -62,8 +61,8 @@ type setupEnv struct {
 
 	groups      []string
 	created     []string
-	scriptErr   error
-	scripts     int
+	setupErr    error
+	setups      int
 	loginStatus int
 }
 
@@ -85,14 +84,13 @@ func newSetupEnv(t *testing.T, state gerritApi.AllProjectsSetupState, groups ...
 	env.gerrit.On("GroupExists", mock.Anything).Return(func(group string) bool {
 		return slices.Contains(env.groups, group)
 	}, nil)
-	env.gerrit.On("InitAllProjects", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return(func(*gerritApi.Gerrit, platform.PlatformService, string, string) error {
-			requirePending()
+	env.gerrit.On("InitAllProjects").Return(func() error {
+		requirePending()
 
-			env.scripts++
+		env.setups++
 
-			return env.scriptErr
-		})
+		return env.setupErr
+	})
 
 	ps := &pmock.PlatformService{}
 	expectConfigure(ps, env.gerrit)
@@ -147,11 +145,11 @@ func TestComponentService_Configure_AllProjectsSetupRunsOnce(t *testing.T) {
 	require.NoError(t, env.configure(t))
 	assert.Equal(t, setupComplete, env.state(t))
 	assert.Equal(t, defaultGroupNames(), env.groups)
-	assert.Equal(t, 1, env.scripts)
+	assert.Equal(t, 1, env.setups)
 
 	require.NoError(t, env.configure(t))
 	assert.Equal(t, setupComplete, env.state(t))
-	assert.Equal(t, 1, env.scripts)
+	assert.Equal(t, 1, env.setups)
 }
 
 func TestComponentService_Configure_AllProjectsSetupFails(t *testing.T) {
@@ -159,20 +157,20 @@ func TestComponentService_Configure_AllProjectsSetupFails(t *testing.T) {
 
 	env := newSetupEnv(t, "")
 	env.acceptGroups()
-	env.scriptErr = assert.AnError
+	env.setupErr = assert.AnError
 
 	for try := 1; try <= 2; try++ {
 		require.ErrorIs(t, env.configure(t), assert.AnError)
 		assert.Equal(t, setupPending, env.state(t))
 		assert.Equal(t, defaultGroupNames(), env.groups)
-		assert.Equal(t, try, env.scripts)
+		assert.Equal(t, try, env.setups)
 	}
 
-	env.scriptErr = nil
+	env.setupErr = nil
 
 	require.NoError(t, env.configure(t))
 	assert.Equal(t, setupComplete, env.state(t))
-	assert.Equal(t, 3, env.scripts)
+	assert.Equal(t, 3, env.setups)
 }
 
 func TestComponentService_Configure_GroupCreationStops(t *testing.T) {
@@ -184,12 +182,12 @@ func TestComponentService_Configure_GroupCreationStops(t *testing.T) {
 
 	require.ErrorIs(t, env.configure(t), assert.AnError)
 	assert.Equal(t, setupPending, env.state(t))
-	assert.Zero(t, env.scripts)
+	assert.Zero(t, env.setups)
 
 	require.NoError(t, env.configure(t))
 	assert.Equal(t, setupComplete, env.state(t))
 	assert.Equal(t, defaultGroupNames(), env.created)
-	assert.Equal(t, 1, env.scripts)
+	assert.Equal(t, 1, env.setups)
 }
 
 func TestComponentService_Configure_AllProjectsSetupOfOlderOperator(t *testing.T) {
@@ -199,7 +197,7 @@ func TestComponentService_Configure_AllProjectsSetupOfOlderOperator(t *testing.T
 		name        string
 		groups      []string
 		wantCreated []string
-		wantScripts int
+		wantSetups  int
 	}{
 		{name: "groups exist", groups: defaultGroupNames()},
 		{
@@ -221,7 +219,7 @@ func TestComponentService_Configure_AllProjectsSetupOfOlderOperator(t *testing.T
 			name:        "setup stopped after the first group",
 			groups:      []string{"Continuous Integration Tools"},
 			wantCreated: []string{"Project Bootstrappers", "Developers", "ReadOnly"},
-			wantScripts: 1,
+			wantSetups:  1,
 		},
 	}
 
@@ -235,7 +233,7 @@ func TestComponentService_Configure_AllProjectsSetupOfOlderOperator(t *testing.T
 			require.NoError(t, env.configure(t))
 			assert.Equal(t, setupComplete, env.state(t))
 			assert.Equal(t, tt.wantCreated, env.created)
-			assert.Equal(t, tt.wantScripts, env.scripts)
+			assert.Equal(t, tt.wantSetups, env.setups)
 		})
 	}
 }
@@ -253,7 +251,7 @@ func TestComponentService_Configure_AbsentGroup(t *testing.T) {
 			require.NoError(t, env.configure(t))
 			assert.Equal(t, []string{group}, env.created)
 			assert.Equal(t, setupComplete, env.state(t))
-			assert.Zero(t, env.scripts)
+			assert.Zero(t, env.setups)
 		})
 	}
 }
@@ -268,7 +266,7 @@ func TestComponentService_Configure_NewGerritDataAfterCompleteSetup(t *testing.T
 	require.NoError(t, env.configure(t))
 	assert.Equal(t, defaultGroupNames(), env.created)
 	assert.Equal(t, setupComplete, env.state(t))
-	assert.Equal(t, 1, env.scripts)
+	assert.Equal(t, 1, env.setups)
 }
 
 func TestComponentService_Configure_NewGerritWithDefaultGroup(t *testing.T) {
@@ -286,7 +284,7 @@ func TestComponentService_Configure_NewGerritWithDefaultGroup(t *testing.T) {
 			require.NoError(t, env.configure(t))
 			assert.Equal(t, setupComplete, env.state(t))
 			assert.Equal(t, without(defaultGroupNames(), "Developers"), env.created)
-			assert.Equal(t, 1, env.scripts)
+			assert.Equal(t, 1, env.setups)
 		})
 	}
 }
@@ -301,7 +299,7 @@ func TestComponentService_Configure_AdminResetKeepsAllProjects(t *testing.T) {
 
 	require.NoError(t, env.configure(t))
 	assert.Equal(t, setupComplete, env.state(t))
-	assert.Zero(t, env.scripts)
+	assert.Zero(t, env.setups)
 }
 
 func TestComponentService_Configure_GroupAlreadyExists(t *testing.T) {
@@ -314,7 +312,7 @@ func TestComponentService_Configure_GroupAlreadyExists(t *testing.T) {
 	require.NoError(t, env.configure(t))
 	env.gerrit.AssertNumberOfCalls(t, "CreateGroup", 4)
 	assert.Equal(t, setupComplete, env.state(t))
-	assert.Equal(t, 1, env.scripts)
+	assert.Equal(t, 1, env.setups)
 }
 
 func TestComponentService_Configure_AllProjectsSetupOutdatedInstance(t *testing.T) {
@@ -344,7 +342,7 @@ func TestComponentService_Configure_AllProjectsSetupOutdatedInstance(t *testing.
 			require.True(t, k8sErrors.IsConflict(err), "error: %v", err)
 			assert.Equal(t, tt.stored, env.state(t))
 			assert.Equal(t, tt.older, older.Status.AllProjectsSetup)
-			assert.Zero(t, env.scripts)
+			assert.Zero(t, env.setups)
 		})
 	}
 }
@@ -390,22 +388,22 @@ func TestComponentService_Configure_AllProjectsSetupStateIsNotStored(t *testing.
 	}
 
 	tests := []struct {
-		name        string
-		groups      []string
-		funcs       interceptor.Funcs
-		wantErr     string
-		wantState   gerritApi.AllProjectsSetupState
-		wantScripts int
+		name       string
+		groups     []string
+		funcs      interceptor.Funcs
+		wantErr    string
+		wantState  gerritApi.AllProjectsSetupState
+		wantSetups int
 	}{
 		{name: "start is refused", funcs: patch(1, assert.AnError), wantErr: assert.AnError.Error()},
 		{name: "CRD has no state", funcs: patch(1, nil), wantErr: "CRD"},
 		{name: "CRD has no state and Gerrit is configured", groups: defaultGroupNames(), funcs: patch(1, nil)},
 		{
-			name:        "end is refused",
-			funcs:       patch(2, assert.AnError),
-			wantErr:     assert.AnError.Error(),
-			wantState:   setupPending,
-			wantScripts: 1,
+			name:       "end is refused",
+			funcs:      patch(2, assert.AnError),
+			wantErr:    assert.AnError.Error(),
+			wantState:  setupPending,
+			wantSetups: 1,
 		},
 	}
 
@@ -428,8 +426,8 @@ func TestComponentService_Configure_AllProjectsSetupStateIsNotStored(t *testing.
 
 			assert.Equal(t, tt.wantState, env.state(t))
 			assert.Equal(t, tt.wantState, instance.Status.AllProjectsSetup)
-			assert.Equal(t, tt.wantScripts, env.scripts)
-			assert.Equal(t, tt.wantScripts > 0, len(env.created) > 0)
+			assert.Equal(t, tt.wantSetups, env.setups)
+			assert.Equal(t, tt.wantSetups > 0, len(env.created) > 0)
 		})
 	}
 }

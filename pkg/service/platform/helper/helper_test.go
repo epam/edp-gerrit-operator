@@ -24,12 +24,6 @@ func TestFileExists(t *testing.T) {
 	}
 }
 
-func TestGetExecutableFilePath(t *testing.T) {
-	if _, err := GetExecutableFilePath(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestGenerateLabels(t *testing.T) {
 	labels := GenerateLabels(name)
 	assert.Equal(t, map[string]string{"app": name}, labels)

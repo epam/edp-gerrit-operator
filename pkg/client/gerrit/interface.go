@@ -1,9 +1,6 @@
 package gerrit
 
-import (
-	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/platform"
-)
+import gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 
 type ClientInterface interface {
 	SetProjectParent(projectName, parentName string) error
@@ -25,8 +22,7 @@ type ClientInterface interface {
 	InitNewRestClient(instance *gerritApi.Gerrit, url string, user string, password string) error
 	CheckCredentials() (int, error)
 	GroupExists(groupName string) (bool, error)
-	InitAllProjects(instance *gerritApi.Gerrit, platformService platform.PlatformService, GerritScriptsPath string,
-		podName string) error
+	InitAllProjects() error
 	CreateUser(username string, password string, fullName string) error
 	ReplacePassword(url string, username string, currentPassword string, newPassword string) error
 	AddUserToGroups(userName string, groupNames []string) error

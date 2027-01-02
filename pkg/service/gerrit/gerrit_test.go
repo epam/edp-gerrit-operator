@@ -315,8 +315,7 @@ func TestComponentService_Configure_CreateGroups(t *testing.T) {
 	gerritClient.On("CheckCredentials").Return(200, nil)
 	gerritClient.On("GroupExists", mock.Anything).Return(false, nil)
 	gerritClient.On("CreateGroup", mock.Anything, mock.Anything, mock.Anything).Return(&gerrit.Group{}, nil)
-	gerritClient.On("InitAllProjects",
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	gerritClient.On("InitAllProjects").Return(nil)
 
 	err := CS.Configure(context.Background(), instance)
 	assert.NoError(t, err)
