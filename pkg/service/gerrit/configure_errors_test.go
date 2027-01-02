@@ -111,7 +111,7 @@ func TestComponentService_Configure_Errors(t *testing.T) {
 			name: "All-Projects",
 			fail: func(_ *pmock.PlatformService, gc *gerritClientMocks.ClientInterface) {
 				groupsAbsent(gc)
-				gc.On("InitAllProjects", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(assert.AnError)
+				gc.On("InitAllProjects").Return(assert.AnError)
 			},
 			wantErr: "failed to initialize Gerrit All-Projects",
 		},

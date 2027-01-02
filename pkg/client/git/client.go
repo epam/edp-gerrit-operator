@@ -226,6 +226,71 @@ func refuse(input, value, reason string) error {
 
 // Clone replaces an earlier clone of the project.
 func (c *Client) Clone(projectName string) (projectPath string, err error) {
+	projectPath, err = c.newClonePath(projectName)
+	if err != nil {
+		return "", err
+	}
+
+	_, err = git.PlainClone(
+		projectPath, false, &git.CloneOptions{
+			Auth: &http.BasicAuth{
+				Username: c.username,
+				Password: c.password,
+			},
+			URL: c.projectURL(projectName),
+		})
+
+	if err != nil {
+		return "", errors.Wrap(err, "unable to clone repository")
+	}
+
+	return
+}
+
+// CloneRef replaces an earlier clone of the project with a clone that has only ref, and makes ref the detached HEAD.
+// Clone fails for a project that has no branch.
+func (c *Client) CloneRef(projectName, ref string) (string, error) {
+	projectPath, err := c.newClonePath(projectName)
+	if err != nil {
+		return "", err
+	}
+
+	r, err := git.PlainInit(projectPath, false)
+	if err != nil {
+		return "", errors.Wrap(err, "unable to create repository")
+	}
+
+	_, err = r.CreateRemote(&config.RemoteConfig{Name: git.DefaultRemoteName, URLs: []string{c.projectURL(projectName)}})
+	if err != nil {
+		return "", errors.Wrap(err, "unable to create remote")
+	}
+
+	fetched := plumbing.NewRemoteReferenceName(git.DefaultRemoteName, strings.TrimPrefix(ref, "refs/"))
+
+	_, err = c.runOnRemote(projectName, git.DefaultRemoteName, "fetch", "+"+ref+":"+fetched.String())
+	if err != nil {
+		return "", errors.Wrapf(err, "unable to fetch %s", ref)
+	}
+
+	commit, err := r.Reference(fetched, true)
+	if err != nil {
+		return "", errors.Wrapf(err, "unable to read %s", ref)
+	}
+
+	w, err := r.Worktree()
+	if err != nil {
+		return "", errors.Wrap(err, "unable to get repo worktree")
+	}
+
+	if err := w.Checkout(&git.CheckoutOptions{Hash: commit.Hash()}); err != nil {
+		return "", errors.Wrapf(err, "unable to checkout %s", ref)
+	}
+
+	return projectPath, nil
+}
+
+// newClonePath removes an earlier clone of the project and returns the path for a new one.
+func (c *Client) newClonePath(projectName string) (string, error) {
 	if err := CheckProjectName(projectName); err != nil {
 		return "", err
 	}
@@ -234,21 +299,11 @@ func (c *Client) Clone(projectName string) (projectPath string, err error) {
 		return "", err
 	}
 
-	projectPath = c.projectPath(projectName)
-	_, err = git.PlainClone(
-		projectPath, false, &git.CloneOptions{
-			Auth: &http.BasicAuth{
-				Username: c.username,
-				Password: c.password,
-			},
-			URL: fmt.Sprintf("%s/%s", c.gerritBaseURL, projectName),
-		})
+	return c.projectPath(projectName), nil
+}
 
-	if err != nil {
-		return "", errors.Wrap(err, "unable to clone repository")
-	}
-
-	return
+func (c *Client) projectURL(projectName string) string {
+	return fmt.Sprintf("%s/%s", c.gerritBaseURL, projectName)
 }
 
 func (c *Client) RemoveClone(projectName string) error {
@@ -384,6 +439,12 @@ func (c *Client) CheckoutBranch(projectName, branch string) error {
 }
 
 func (c *Client) Push(projectName, remote string, refSpecs ...string) (string, error) {
+	return c.runOnRemote(projectName, remote, "push", refSpecs...)
+}
+
+// runOnRemote runs a Git command on the remote with the credential of the client.
+// The error has no credential.
+func (c *Client) runOnRemote(projectName, remote, command string, refSpecs ...string) (string, error) {
 	projectPath := c.projectPath(projectName)
 
 	r, err := git.PlainOpen(projectPath)
@@ -404,18 +465,32 @@ func (c *Client) Push(projectName, remote string, refSpecs ...string) (string, e
 		}
 	}()
 
-	pushArgs := []string{"push", unsecureRemoteName}
-	pushArgs = append(pushArgs, refSpecs...)
+	// Git has no time limit for a server that does not answer. This one ends the command after 60 seconds with no data.
+	args := []string{"-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60", command, unsecureRemoteName}
+	args = append(args, refSpecs...)
 
-	cmd := exec.Command("git", pushArgs...)
+	cmd := exec.Command("git", args...)
 	cmd.Dir = projectPath
 
 	bts, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", errors.Wrap(err, string(bts))
+		return "", errors.Wrap(err, c.withoutCredential(string(bts)))
 	}
 
 	return string(bts), nil
+}
+
+func (c *Client) withoutCredential(text string) string {
+	if c.password == "" {
+		return text
+	}
+
+	const hidden = "***"
+
+	credential := url.UserPassword(c.username, c.password).String()
+	_, escapedPassword, _ := strings.Cut(credential, ":")
+
+	return strings.NewReplacer(credential+"@", "", escapedPassword, hidden, c.password, hidden).Replace(text)
 }
 
 func (c *Client) createRemoteWithCredential(repo *git.Repository, baseRemoteName, newRemoteName string) (*git.Remote, error) {

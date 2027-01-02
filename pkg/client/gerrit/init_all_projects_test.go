@@ -1,25 +1,32 @@
 package gerrit
 
 import (
-	"bytes"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/platform"
 )
 
 const (
 	configRef = "refs/meta/config"
 
-	initialGroups = "# UUID\tGroup Name\n#\nglobal:Project-Owners\tProject Owners\n"
+	adminName     = "admin"
+	adminPassword = "stored/value"
+
+	accessCall = "POST /a/projects/All-Projects/access"
+
+	initialProjectConfig = "[project]\n\tdescription = initial\n"
+	initialGroups        = "# UUID\tGroup Name\n#\nglobal:Project-Owners\tProject Owners\n"
 
 	setupGroups = `global:Change-Owner	Change Owner
 ci-tools-id	Continuous Integration Tools
@@ -27,198 +34,420 @@ bootstrappers-id	Project Bootstrappers
 developers-id	Developers
 global:read-only-id	ReadOnly
 `
+
+	// labelsConfig is the end of project.config. Gerrit permits a submit only with these requirements.
+	labelsConfig = `[label "Code-Review"]
+    abbreviation = R
+    copyCondition = changekind:TRIVIAL_REBASE OR changekind:NO_CODE_CHANGE OR is:MIN
+    function = NoBlock
+    value = -2 This shall not be merged
+    value = -1 This patch needs further work before it can be merged
+    value = 0 No score
+    value = +1 Looks good to me, but someone else must approve
+    value = +2 Looks good to me, approved
+[label "Verified"]
+    function = NoBlock
+    defaultValue = 0
+    value = -1 Fails
+    value = 0 No score
+    value = +1 Verified
+[submit-requirement "Code-Review"]
+    description = A change needs the maximum Code-Review vote and no minimum Code-Review vote.
+    submittableIf = label:Code-Review=MAX AND -label:Code-Review=MIN
+    canOverrideInChildProjects = true
+[submit-requirement "Verified"]
+    description = A change needs the maximum Verified vote and no minimum Verified vote.
+    submittableIf = label:Verified=MAX AND -label:Verified=MIN
+    canOverrideInChildProjects = true
+`
+
+	// gerritHook refuses a push for the same causes and with the same texts as Gerrit 3.14.
+	gerritHook = `#!/bin/sh
+read -r old new ref
+if [ ! -f granted ]; then
+  echo "error: branch $ref:"
+  echo "Configuration changes can only be pushed by project owners"
+  echo "who also have 'Push' rights on $ref"
+  exit 1
+fi
+for email in $(git show -s --format='%ae %ce' "$new"); do
+  if [ "$email" != admin@example.com ]; then
+    echo "ERROR: commit: email address $email is not registered in your account"
+    exit 1
+  fi
+done
+if git show "$new:project.config" | grep -qE 'MaxWithBlock|copyMinScore|copyAllScores'; then
+  echo "ERROR: commit: Value 'MaxWithBlock' of 'label.Verified.function' is not allowed and cannot be set."
+  exit 1
+fi
+`
 )
 
-type allProjectsPod struct {
-	platform.PlatformService
-	localPod
+// gitGerrit answers to the REST calls of the setup and serves the All-Projects repository.
+type gitGerrit struct {
+	url        string
+	repository string
+	seed       string
+
+	mu         sync.Mutex
+	answers    map[string]answer
+	calls      []string
+	accessBody string
 }
 
-// ExecInPod runs the command on the local host, with the pod paths below the root of the pod.
-func (p allProjectsPod) ExecInPod(_, _ string, command []string) (stdout, stderr io.Reader, err error) {
-	paths := strings.NewReplacer("/var/gerrit/", p.root+"/var/gerrit/", "/tmp/", p.root+"/tmp/")
+func newGitGerrit(t *testing.T, files map[string]string) *gitGerrit {
+	t.Helper()
 
-	args := make([]string, 0, len(command))
-	for _, arg := range command {
-		args = append(args, paths.Replace(arg))
+	// Without this, git uses the configuration, the credential helper and the proxy of the developer.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("no_proxy", "127.0.0.1")
+	t.Setenv("TMPDIR", t.TempDir())
+
+	// Git sets these variables in a hook. They have priority over the directory of a Git command.
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
 	}
 
-	out, err := p.command(args[0], args[1:]...).CombinedOutput()
+	root := t.TempDir()
+	seed := t.TempDir()
+	g := &gitGerrit{repository: filepath.Join(root, "All-Projects"), seed: seed, answers: allGroups()}
+	g.answers[accessCall] = answer{status: http.StatusOK}
 
-	return bytes.NewReader(out), bytes.NewReader(nil), err
-}
-
-// failingPod fails at the call with the number failAt, counted from 1.
-type failingPod struct {
-	platform.PlatformService
-	failAt int
-	calls  int
-}
-
-func (p *failingPod) ExecInPod(_, _ string, _ []string) (stdout, stderr io.Reader, err error) {
-	p.calls++
-	if p.calls == p.failAt {
-		return nil, nil, assert.AnError
+	for name, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(seed, name), []byte(content), 0o600))
 	}
 
-	return nil, nil, nil
+	runGit(t, "init", "-q", "--bare", g.repository)
+	runGit(t, "--git-dir", g.repository, "symbolic-ref", "HEAD", configRef)
+	runGit(t, "init", "-q", seed)
+	require.NoError(t, g.commitSeed())
+	g.setHook(t, gerritHook)
+
+	backend := &cgi.Handler{
+		Path: filepath.Join(runGit(t, "--exec-path"), "git-http-backend"),
+		Root: "/a",
+		Env:  []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=" + adminName},
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if login, password, _ := r.BasicAuth(); login != adminName || password != adminPassword {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Gerrit Code Review"`)
+			w.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
+
+		if strings.HasPrefix(r.URL.Path, "/a/All-Projects/") {
+			backend.ServeHTTP(w, r)
+			return
+		}
+
+		g.serveREST(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	g.url = server.URL + "/a/"
+
+	return g
 }
 
-func newAllProjectsPod(t *testing.T, groups string) allProjectsPod {
+func runGit(t *testing.T, args ...string) string {
 	t.Helper()
 
-	pod := allProjectsPod{localPod: localPod{root: t.TempDir()}}
-	script := `
-set -e
-git config --global user.name test
-git config --global user.email test@example.com
-mkdir -p "$1/tmp" "$1/bin" "$1/var/gerrit/review_site/etc"
-printf '[auth]\n\ttype = OAUTH\n' > "$1/var/gerrit/review_site/etc/gerrit.config"
-git init -q --bare "$1/var/gerrit/review_site/git/All-Projects.git"
-git --git-dir "$1/var/gerrit/review_site/git/All-Projects.git" symbolic-ref HEAD refs/meta/config
-git init -q "$1/seed"
-printf '[project]\n\tdescription = initial\n' > "$1/seed/project.config"
-printf '%s' "$2" > "$1/seed/groups"
-git -C "$1/seed" add .
-git -C "$1/seed" commit -qm initial
-git -C "$1/seed" push -q "$1/var/gerrit/review_site/git/All-Projects.git" HEAD:refs/meta/config
-printf '#!/bin/sh\necho 1000:1000\n' > "$1/bin/stat"
-cat > "$1/bin/chown" << 'EOF'
-#!/bin/sh
-echo "$*" >> "$HOME/chown.log"
-cp "$HOME/var/gerrit/review_site/etc/gerrit.config" "$HOME/config-at-chown"
-EOF
-chmod +x "$1/bin/stat" "$1/bin/chown"
-`
-	pod.run(t, "/bin/sh", "-c", script, "sh", pod.root, groups)
-
-	return pod
-}
-
-func (p allProjectsPod) repository() string {
-	return filepath.Join(p.root, "var/gerrit/review_site/git/All-Projects.git")
-}
-
-func (p allProjectsPod) config(t *testing.T, file string) string {
-	t.Helper()
-
-	return p.run(t, "git", "--git-dir", p.repository(), "show", configRef+":"+file)
-}
-
-func (p allProjectsPod) assertOwnerRestored(t *testing.T, calls int) {
-	t.Helper()
-
-	site := filepath.Join(p.root, "var/gerrit/review_site")
-	want := "-R 1000:1000 " + site + "/git/All-Projects.git " + site + "/etc/gerrit.config\n"
-
-	log, err := os.ReadFile(filepath.Join(p.root, "chown.log"))
-	require.NoError(t, err)
-	assert.Equal(t, strings.Repeat(want, calls), string(log))
-
-	atChown, err := os.ReadFile(filepath.Join(p.root, "config-at-chown"))
+	out, err := gitOutput(args...)
 	require.NoError(t, err)
 
-	current, err := os.ReadFile(filepath.Join(site, "etc/gerrit.config"))
-	require.NoError(t, err)
-	assert.Equal(t, string(current), string(atChown))
+	return out
 }
 
-func (p allProjectsPod) refuseUpdates(t *testing.T) (allow func()) {
+func gitOutput(args ...string) (string, error) {
+	out, err := exec.Command("git", args...).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %v: %w: %s", args, err, out)
+	}
+
+	return strings.TrimSpace(string(out)), nil
+}
+
+func gitCommands(commands ...[]string) error {
+	for _, args := range commands {
+		if _, err := gitOutput(args...); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// commitSeed stores the files of the seed as a commit of Gerrit, which does not run the hook.
+func (g *gitGerrit) commitSeed() error {
+	return gitCommands(
+		[]string{"-C", g.seed, "add", "."},
+		[]string{"-C", g.seed, "-c", "user.name=Gerrit", "-c", "user.email=gerrit@example.com", "commit", "-qm", "Gerrit"},
+		[]string{"--git-dir", g.repository, "fetch", "-q", g.seed, "HEAD:" + configRef},
+	)
+}
+
+// permitPush writes project.config again, as Gerrit does when it changes the rights.
+func (g *gitGerrit) permitPush() error {
+	err := gitCommands(
+		[]string{"-C", g.seed, "fetch", "-q", g.repository, configRef},
+		[]string{"-C", g.seed, "reset", "-q", "--hard", "FETCH_HEAD"},
+	)
+	if err != nil {
+		return err
+	}
+
+	file := filepath.Join(g.seed, "project.config")
+
+	content, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+
+	if err = os.WriteFile(file, append(content, "# written by Gerrit\n"...), 0o600); err != nil {
+		return err
+	}
+
+	if err = g.commitSeed(); err != nil {
+		return err
+	}
+
+	return os.WriteFile(filepath.Join(g.repository, "granted"), nil, 0o600)
+}
+
+func (g *gitGerrit) setHook(t *testing.T, script string) {
 	t.Helper()
 
-	lock := filepath.Join(p.repository(), configRef+".lock")
-	require.NoError(t, os.WriteFile(lock, nil, 0o600))
-
-	return func() { require.NoError(t, os.Remove(lock)) }
+	require.NoError(t, os.WriteFile(filepath.Join(g.repository, "hooks/pre-receive"), []byte(script), 0o700))
 }
 
-func runInitAllProjects(t *testing.T, pod allProjectsPod, flushStatus int) error {
+func (g *gitGerrit) serveREST(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	call := r.Method + " " + r.URL.EscapedPath()
+	g.calls = append(g.calls, call)
+
+	a, ok := g.answers[call]
+	if !ok {
+		a = answer{status: http.StatusNotFound}
+	}
+
+	if call == accessCall && a.status == http.StatusOK {
+		body, err := io.ReadAll(r.Body)
+		if err == nil {
+			err = g.permitPush()
+		}
+
+		if err != nil {
+			a = answer{status: http.StatusInternalServerError, body: err.Error()}
+		}
+
+		g.accessBody = string(body)
+	}
+
+	w.WriteHeader(a.status)
+	_, _ = io.WriteString(w, a.body)
+}
+
+func (g *gitGerrit) setUp(t *testing.T) error {
 	t.Helper()
 
-	answers := allGroups()
-	answers[flushCall] = answer{status: flushStatus}
+	cl := &Client{}
+	require.NoError(t, cl.InitNewRestClient(nil, g.url, adminName, adminPassword))
 
-	return newFakeGerrit(t, answers).client().
-		InitAllProjects(&gerritApi.Gerrit{}, pod, "../../../build/configs/scripts", "gerrit")
+	err := cl.InitAllProjects()
+
+	left, readErr := os.ReadDir(os.TempDir())
+	require.NoError(t, readErr)
+	assert.Empty(t, left, "the clone stays in the temporary directory")
+
+	return err
 }
 
-func TestClient_InitAllProjects_Script(t *testing.T) {
-	t.Parallel()
+func (g *gitGerrit) git(t *testing.T, args ...string) string {
+	t.Helper()
 
-	pod := newAllProjectsPod(t, initialGroups)
+	return runGit(t, append([]string{"--git-dir", g.repository}, args...)...)
+}
 
-	require.NoError(t, runInitAllProjects(t, pod, http.StatusOK))
+func (g *gitGerrit) file(t *testing.T, name string) string {
+	t.Helper()
 
-	assert.Equal(t, strings.TrimSpace(initialGroups+setupGroups), pod.config(t, "groups"))
-	assert.Contains(t, pod.config(t, "project.config"), "createProject = group Project Bootstrappers")
-	assert.Contains(t, pod.config(t, "webhooks.config"), `[remote "changemerged"]`)
-	assert.Equal(t, "^.*$", pod.run(t, "git", "config", "-f",
-		filepath.Join(pod.root, "var/gerrit/review_site/etc/gerrit.config"), "auth.trustedOpenID"))
-	pod.assertOwnerRestored(t, 1)
+	return g.git(t, "show", configRef+":"+name) + "\n"
+}
+
+func (g *gitGerrit) commits(t *testing.T) string {
+	t.Helper()
+
+	return g.git(t, "rev-list", "--count", configRef)
+}
+
+func (g *gitGerrit) requireSetUp(t *testing.T, groups string) {
+	t.Helper()
+
+	assert.Equal(t, groups, g.file(t, "groups"))
+	assert.Equal(t, projectConfig, g.file(t, "project.config"))
+	assert.Equal(t, webhooksConfig, g.file(t, "webhooks.config"))
+}
+
+func TestClient_InitAllProjects_NewGerrit(t *testing.T) {
+	gerrit := newGitGerrit(t, map[string]string{
+		"project.config": initialProjectConfig,
+		"groups":         initialGroups,
+		"rules.pl":       "rule\n",
+	})
+
+	require.NoError(t, gerrit.setUp(t))
+
+	gerrit.requireSetUp(t, initialGroups+setupGroups)
+	assert.Equal(t, "rule\n", gerrit.file(t, "rules.pl"))
+	assert.Equal(t, "admin@example.com admin@example.com", gerrit.git(t, "show", "-s", "--format=%ae %ce", configRef))
+	assert.Equal(t, "3", gerrit.commits(t))
+	assert.JSONEq(t, `{"add":{"refs/meta/config":{"permissions":{"push":{"label":"","rules":{"Administrators":
+		{"action":"ALLOW","added":true,"force":false,"max":0,"min":0,"modified":false}}}}}}}`, gerrit.accessBody)
+}
+
+func TestClient_InitAllProjects_NoDifference(t *testing.T) {
+	gerrit := newGitGerrit(t, map[string]string{"project.config": initialProjectConfig, "groups": initialGroups})
+
+	require.NoError(t, gerrit.setUp(t))
+	pushed := gerrit.git(t, "rev-parse", configRef)
+
+	gerrit.calls = nil
+	require.NoError(t, gerrit.setUp(t))
+
+	assert.Equal(t, pushed, gerrit.git(t, "rev-parse", configRef))
+	assert.NotContains(t, gerrit.calls, accessCall)
 }
 
 func TestClient_InitAllProjects_RefusedPush(t *testing.T) {
-	t.Parallel()
+	gerrit := newGitGerrit(t, map[string]string{"project.config": initialProjectConfig, "groups": initialGroups})
+	gerrit.setHook(t, "#!/bin/sh\necho \"ERROR: commit: invalid project.config, "+adminPassword+"\"\nexit 1\n")
 
-	pod := newAllProjectsPod(t, initialGroups)
-	allow := pod.refuseUpdates(t)
+	err := gerrit.setUp(t)
+	require.ErrorContains(t, err, "unable to push the configuration of All-Projects")
+	require.ErrorContains(t, err, "ERROR: commit: invalid project.config")
+	require.ErrorContains(t, err, "[remote rejected]")
+	assert.NotContains(t, err.Error(), "value")
+	assert.Equal(t, "2", gerrit.commits(t))
 
-	require.ErrorContains(t, runInitAllProjects(t, pod, http.StatusOK), "Failed to execute init-all-projects.sh")
-	assert.Equal(t, strings.TrimSpace(initialGroups), pod.config(t, "groups"))
-	pod.assertOwnerRestored(t, 1)
-
-	allow()
-	require.NoError(t, runInitAllProjects(t, pod, http.StatusOK))
-	assert.Equal(t, strings.TrimSpace(initialGroups+setupGroups), pod.config(t, "groups"))
-	pod.assertOwnerRestored(t, 2)
+	gerrit.setHook(t, gerritHook)
+	require.NoError(t, gerrit.setUp(t))
+	gerrit.requireSetUp(t, initialGroups+setupGroups)
 }
 
-// The script can pass and the cache flush can fail: the next setup runs the script again.
-func TestClient_InitAllProjects_SecondRun(t *testing.T) {
-	t.Parallel()
+// All-Projects can have a label function that Gerrit does not accept in a push.
+func TestClient_InitAllProjects_FileOfOlderSetup(t *testing.T) {
+	gerrit := newGitGerrit(t, map[string]string{
+		"project.config":  "[label \"Verified\"]\n    function = MaxWithBlock\n    copyMinScore = true\n",
+		"groups":          initialGroups + setupGroups,
+		"webhooks.config": webhooksConfig,
+	})
 
-	pod := newAllProjectsPod(t, initialGroups)
+	require.NoError(t, gerrit.setUp(t))
 
-	require.Error(t, runInitAllProjects(t, pod, http.StatusServiceUnavailable))
-
-	pushed := pod.run(t, "git", "--git-dir", pod.repository(), "rev-parse", configRef)
-
-	require.NoError(t, runInitAllProjects(t, pod, http.StatusOK))
-
-	assert.Equal(t, strings.TrimSpace(initialGroups+setupGroups), pod.config(t, "groups"))
-	assert.Equal(t, pushed, pod.run(t, "git", "--git-dir", pod.repository(), "rev-parse", configRef))
-	pod.assertOwnerRestored(t, 2)
+	gerrit.requireSetUp(t, initialGroups+setupGroups)
 }
 
-// A group that was created again has a new UUID.
-func TestClient_InitAllProjects_ReplacesGroupUUID(t *testing.T) {
-	t.Parallel()
+func TestClient_InitAllProjects_Error(t *testing.T) {
+	tests := []struct {
+		name    string
+		change  func(t *testing.T, gerrit *gitGerrit)
+		wantErr string
+	}{
+		{
+			name:    "group is absent",
+			change:  func(_ *testing.T, gerrit *gitGerrit) { delete(gerrit.answers, "GET /a/groups/ReadOnly") },
+			wantErr: "group ReadOnly is not in Gerrit",
+		},
+		{
+			name: "group read fails",
+			change: func(_ *testing.T, gerrit *gitGerrit) {
+				gerrit.answers[getBootstrappers] = answer{status: http.StatusInternalServerError}
+			},
+			wantErr: "failed to get Gerrit group Project Bootstrappers: status 500",
+		},
+		{
+			name: "right is refused",
+			change: func(_ *testing.T, gerrit *gitGerrit) {
+				gerrit.answers[accessCall] = answer{status: http.StatusForbidden, body: "administrate server not permitted"}
+			},
+			wantErr: "administrate server not permitted",
+		},
+		{
+			name: "repository is not read",
+			change: func(t *testing.T, gerrit *gitGerrit) {
+				moved := gerrit.repository + "-moved"
+				require.NoError(t, os.Rename(gerrit.repository, moved))
 
-	pod := newAllProjectsPod(t, initialGroups+"old-id                                  \tDevelopers\n")
+				gerrit.repository = moved
+			},
+			wantErr: "unable to fetch refs/meta/config",
+		},
+	}
 
-	require.NoError(t, runInitAllProjects(t, pod, http.StatusOK))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gerrit := newGitGerrit(t, map[string]string{"project.config": initialProjectConfig})
+			tt.change(t, gerrit)
 
-	assert.Equal(t, strings.TrimSpace(initialGroups+setupGroups), pod.config(t, "groups"))
+			err := gerrit.setUp(t)
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.NotContains(t, err.Error(), adminPassword)
+			assert.Equal(t, "1", gerrit.commits(t))
+		})
+	}
 }
 
-func TestClient_InitAllProjects_ExecError(t *testing.T) {
+func TestProjectConfig(t *testing.T) {
 	t.Parallel()
 
-	for failAt, wantErr := range map[int]string{
-		1: "Failed to create init-all-projects.sh",
-		2: "Failed to add content to init-all-projects.sh",
-		3: "Failed to execute init-all-projects.sh",
-	} {
-		t.Run(wantErr, func(t *testing.T) {
+	assert.True(t, strings.HasSuffix(projectConfig, labelsConfig))
+	assert.NotContains(t, projectConfig, `\`)
+	assert.Equal(t, 2, strings.Count(projectConfig, "[label "))
+	assert.Contains(t, projectConfig, "    createProject = group Project Bootstrappers\n")
+}
+
+func TestUpdateGroups(t *testing.T) {
+	t.Parallel()
+
+	setup := []groupLine{{uuid: "new-id", name: "Developers"}, {uuid: "global:Change-Owner", name: "Change Owner"}}
+
+	tests := []struct {
+		name, groups, want string
+	}{
+		{name: "file is absent", want: "new-id\tDevelopers\nglobal:Change-Owner\tChange Owner\n"},
+		{
+			name:   "file of Gerrit has all groups",
+			groups: "# UUID      \tGroup Name\n#\nglobal:Change-Owner\tChange Owner\nnew-id      \tDevelopers\nother-id\tOther\n",
+			want:   "# UUID      \tGroup Name\n#\nglobal:Change-Owner\tChange Owner\nnew-id      \tDevelopers\nother-id\tOther\n",
+		},
+		{
+			name:   "group was created again",
+			groups: "old-id      \tDevelopers\nother-id\tOther\n",
+			want:   "other-id\tOther\nnew-id\tDevelopers\nglobal:Change-Owner\tChange Owner\n",
+		},
+		{
+			name:   "group was renamed",
+			groups: "new-id\tProgrammers\nglobal:Change-Owner\tChange Owner\n",
+			want:   "global:Change-Owner\tChange Owner\nnew-id\tDevelopers\n",
+		},
+		{
+			name:   "last line has no line end",
+			groups: "other-id\tOther",
+			want:   "other-id\tOther\nnew-id\tDevelopers\nglobal:Change-Owner\tChange Owner\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			pod := &failingPod{failAt: failAt}
-
-			err := newFakeGerrit(t, allGroups()).client().
-				InitAllProjects(&gerritApi.Gerrit{}, pod, newScriptsDir(t), "gerrit")
-			require.ErrorIs(t, err, assert.AnError)
-			assert.ErrorContains(t, err, wantErr)
-			assert.Equal(t, failAt, pod.calls)
+			assert.Equal(t, tt.want, updateGroups(tt.groups, setup))
 		})
 	}
 }

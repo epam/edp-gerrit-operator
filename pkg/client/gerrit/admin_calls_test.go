@@ -5,19 +5,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/resty.v1"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
-	platformMock "github.com/epam/edp-gerrit-operator/v2/mock/platform"
 	"github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit/spec"
 )
 
@@ -32,7 +28,6 @@ const (
 	createUserCall   = "PUT /a/accounts/edp-ci"
 	getBootstrappers = "GET /a/groups/Project%20Bootstrappers"
 	addBootstrappers = "PUT /a/groups/Project%20Bootstrappers/members/edp-ci"
-	flushCall        = "POST /a/config/server/caches/"
 )
 
 type answer struct {
@@ -308,105 +303,6 @@ func allGroups() map[string]answer {
 		"GET /a/groups/Developers": groupAnswer("developers-id"),
 		"GET /a/groups/ReadOnly":   groupAnswer("global%3Aread-only-id"),
 	}
-}
-
-// newScriptsDir makes the files that InitAllProjects reads and returns the scripts directory.
-func newScriptsDir(t *testing.T) string {
-	t.Helper()
-
-	dir := filepath.Join(t.TempDir(), "scripts")
-	require.NoError(t, os.Mkdir(dir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "init-all-projects.sh"), []byte("script"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "..", "gerrit.config"), []byte("config"), 0o600))
-
-	return dir
-}
-
-// newExecMock returns a platform mock that adds each command to the calls of the server.
-func newExecMock(server *fakeGerrit) *platformMock.PlatformService {
-	ps := &platformMock.PlatformService{}
-	ps.On("ExecInPod", "", "pod", mock.Anything).
-		Run(func(args mock.Arguments) {
-			command := args.Get(2).([]string)
-			server.calls = append(server.calls, "exec "+command[len(command)-1])
-		}).
-		Return(nil, nil, nil)
-
-	return ps
-}
-
-func TestClient_InitAllProjects(t *testing.T) {
-	answers := allGroups()
-	answers[flushCall] = answer{status: http.StatusOK}
-	server := newFakeGerrit(t, answers)
-
-	err := server.client().InitAllProjects(&gerritApi.Gerrit{}, newExecMock(server), newScriptsDir(t), "pod")
-	require.NoError(t, err)
-
-	require.Len(t, server.calls, 8)
-	assert.Equal(t,
-		`exec sh /tmp/scripts/init-all-projects.sh "config" "ci-tools-id" "bootstrappers-id" "developers-id" "global:read-only-id"`,
-		server.calls[6])
-	assert.Equal(t, flushCall, server.calls[7])
-	assert.JSONEq(t, `{"operation":"FLUSH_ALL"}`, server.bodies[flushCall])
-}
-
-func TestClient_InitAllProjects_Error(t *testing.T) {
-	tests := []struct {
-		name      string
-		change    func(answers map[string]answer)
-		wantErr   string
-		wantCalls int
-	}{
-		{
-			name:      "group is absent",
-			change:    func(answers map[string]answer) { delete(answers, "GET /a/groups/ReadOnly") },
-			wantErr:   "group ReadOnly is not in Gerrit",
-			wantCalls: 4,
-		},
-		{
-			name: "group read fails",
-			change: func(answers map[string]answer) {
-				answers[getBootstrappers] = answer{status: http.StatusInternalServerError}
-			},
-			wantErr:   "500",
-			wantCalls: 2,
-		},
-		{
-			name: "cache flush is refused",
-			change: func(answers map[string]answer) {
-				answers[flushCall] = answer{status: http.StatusForbidden}
-			},
-			wantErr:   "403",
-			wantCalls: 8,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			answers := allGroups()
-			tt.change(answers)
-			server := newFakeGerrit(t, answers)
-
-			err := server.client().InitAllProjects(&gerritApi.Gerrit{}, newExecMock(server), newScriptsDir(t), "pod")
-			require.ErrorContains(t, err, tt.wantErr)
-
-			assert.Len(t, server.calls, tt.wantCalls)
-		})
-	}
-}
-
-func TestClient_InitAllProjects_NoGerritConfig(t *testing.T) {
-	server := newFakeGerrit(t, nil)
-	scriptsDir := newScriptsDir(t)
-	require.NoError(t, os.Remove(filepath.Join(scriptsDir, "..", "gerrit.config")))
-
-	err := server.client().InitAllProjects(&gerritApi.Gerrit{}, newExecMock(server), scriptsDir, "pod")
-	require.ErrorIs(t, err, os.ErrNotExist)
-
-	assert.ErrorContains(t, err, "Failed to read gerrit.config")
-	assert.NotContains(t, err.Error(), "init-all-projects.sh")
-	assert.Empty(t, server.calls)
 }
 
 // A Gerrit that does not answer must not block a reconcile worker.

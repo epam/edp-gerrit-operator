@@ -6,8 +6,6 @@ import (
 	gerrit "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit"
 	mock "github.com/stretchr/testify/mock"
 
-	platform "github.com/epam/edp-gerrit-operator/v2/pkg/service/platform"
-
 	v1 "github.com/epam/edp-gerrit-operator/v2/api/v1"
 )
 
@@ -334,17 +332,17 @@ func (_m *ClientInterface) GroupExists(groupName string) (bool, error) {
 	return r0, r1
 }
 
-// InitAllProjects provides a mock function with given fields: instance, platformService, GerritScriptsPath, podName
-func (_m *ClientInterface) InitAllProjects(instance *v1.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string) error {
-	ret := _m.Called(instance, platformService, GerritScriptsPath, podName)
+// InitAllProjects provides a mock function with no fields
+func (_m *ClientInterface) InitAllProjects() error {
+	ret := _m.Called()
 
 	if len(ret) == 0 {
 		panic("no return value specified for InitAllProjects")
 	}
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(*v1.Gerrit, platform.PlatformService, string, string) error); ok {
-		r0 = rf(instance, platformService, GerritScriptsPath, podName)
+	if rf, ok := ret.Get(0).(func() error); ok {
+		r0 = rf()
 	} else {
 		r0 = ret.Error(0)
 	}

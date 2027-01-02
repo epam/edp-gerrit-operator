@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	neturl "net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,16 +13,12 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit/spec"
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/platform"
 )
 
 const (
 	acceptHeader    = "Accept"
 	applicationJson = "application/json"
-	path            = "/bin/sh"
 	minBodyLength   = 5
-	containerFlag   = "-c"
 
 	// passwordTokenID is the ID of the authentication token that holds the password of an account.
 	passwordTokenID = "default"
@@ -253,85 +247,6 @@ func (gc *Client) getGroupUuid(groupName string) (string, error) {
 	}
 
 	return uuid, nil
-}
-
-func (gc *Client) InitAllProjects(instance *gerritApi.Gerrit, k8sService platform.PlatformService,
-	gerritScriptsPath string, podName string,
-) error {
-	initAllProjectsScript, err := os.ReadFile(filepath.FromSlash(fmt.Sprintf("%v/init-all-projects.sh", gerritScriptsPath)))
-	if err != nil {
-		return errors.Wrapf(err, "Failed to read init-all-projects.sh script")
-	}
-
-	gerritConfig, err := os.ReadFile(filepath.FromSlash(fmt.Sprintf("%v/../gerrit.config", gerritScriptsPath)))
-	if err != nil {
-		return errors.Wrapf(err, "Failed to read gerrit.config")
-	}
-
-	// The order is the order of the script arguments.
-	groupNames := []string{
-		spec.GerritCIToolsGroupName,
-		spec.GerritProjectBootstrappersGroupName,
-		spec.GerritProjectDevelopersGroupName,
-		spec.GerritReadOnlyGroupName,
-	}
-	scriptArgs := []interface{}{string(gerritConfig)}
-
-	for _, groupName := range groupNames {
-		uuid, uuidErr := gc.getGroupUuid(groupName)
-		if uuidErr != nil {
-			return errors.Wrapf(uuidErr, "Failed to get %s group ID", groupName)
-		}
-
-		if uuid == "" {
-			return errors.Errorf("group %s is not in Gerrit", groupName)
-		}
-
-		scriptArgs = append(scriptArgs, uuid)
-	}
-
-	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
-		[]string{path, containerFlag, "mkdir -p /tmp/scripts && touch /tmp/scripts/init-all-projects.sh && chmod +x /tmp/scripts/init-all-projects.sh"})
-	if err != nil {
-		return errors.Wrapf(err, "Failed to create init-all-projects.sh script inside gerrit pod")
-	}
-
-	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
-		[]string{path, containerFlag, fmt.Sprintf("echo \"%v\" > /tmp/scripts/init-all-projects.sh", string(initAllProjectsScript))})
-	if err != nil {
-		return errors.Wrapf(err, "Failed to add content to init-all-projects.sh script inside gerrit pod")
-	}
-
-	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
-		[]string{
-			path, containerFlag,
-			fmt.Sprintf("sh /tmp/scripts/init-all-projects.sh \"%v\" \"%v\" \"%v\" \"%v\" \"%v\"", scriptArgs...),
-		})
-	if err != nil {
-		return errors.Wrapf(err, "Failed to execute init-all-projects.sh script inside gerrit pod")
-	}
-
-	// The script pushes refs/meta/config straight into the bare All-Projects repository on the
-	// pod filesystem, bypassing Gerrit's receive path. The running daemon therefore keeps serving
-	// the ACL it loaded at start-up until its project cache happens to re-read the ref, and until
-	// then edp-ci has no push permission - branch creation is rejected with
-	// "Unable to resolve object ... or get update permission to create new commit objects".
-	if err = gc.flushCaches(); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// flushCaches makes Gerrit drop its in-memory caches so that configuration written directly to
-// the site repositories takes effect immediately.
-func (gc *Client) flushCaches() error {
-	resp, err := gc.resty.R().
-		SetHeader(contentType, applicationJson).
-		SetBody(map[string]string{"operation": "FLUSH_ALL"}).
-		Post("config/server/caches/")
-
-	return errors.Wrap(parseRestyResponse(resp, err), "Failed to flush Gerrit caches")
 }
 
 func decodeGerritResponse(body string, v interface{}) error {

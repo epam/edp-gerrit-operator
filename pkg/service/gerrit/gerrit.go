@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"reflect"
 	"slices"
 
@@ -114,19 +113,9 @@ func (s ComponentService) IsDeploymentReady(instance *gerritApi.Gerrit) (bool, e
 
 // Configure contains logic related to self configuration of the Gerrit EDP Component.
 func (s ComponentService) Configure(ctx context.Context, instance *gerritApi.Gerrit) error {
-	executableFilePath, err := platformHelper.GetExecutableFilePath()
-	if err != nil {
-		return errors.Wrap(err, "unable to get executable file path")
-	}
-
-	gerritScriptsPath := platformHelper.LocalScriptsRelativePath
-	if !s.runningInCluster() {
-		gerritScriptsPath = filepath.FromSlash(fmt.Sprintf("%v/../%v/%v", executableFilePath, platformHelper.LocalConfigsRelativePath, platformHelper.DefaultScriptsDirectory))
-	}
-
 	adminSecretName := formatSecretName(instance.Name, spec.GerritAdminSecretPostfix)
 
-	err = s.PlatformService.CreateSecret(
+	err := s.PlatformService.CreateSecret(
 		instance,
 		adminSecretName,
 		map[string][]byte{
@@ -149,8 +138,7 @@ func (s ComponentService) Configure(ctx context.Context, instance *gerritApi.Ger
 		return errors.Wrapf(err, "failed to get Gerrit admin password from secret for %s/%s", instance.Namespace, instance.Name)
 	}
 
-	podName, err := s.getGerritPodName(instance)
-	if err != nil {
+	if _, err = s.getGerritPodName(instance); err != nil {
 		return fmt.Errorf("unable to determine Gerrit pod name: %w", err)
 	}
 
@@ -177,15 +165,10 @@ func (s ComponentService) Configure(ctx context.Context, instance *gerritApi.Ger
 		}
 	}
 
-	return s.setUpAllProjects(ctx, instance, newGerrit, gerritScriptsPath, podName)
+	return s.setUpAllProjects(ctx, instance, newGerrit)
 }
 
-func (s ComponentService) setUpAllProjects(
-	ctx context.Context,
-	instance *gerritApi.Gerrit,
-	newGerrit bool,
-	gerritScriptsPath, podName string,
-) error {
+func (s ComponentService) setUpAllProjects(ctx context.Context, instance *gerritApi.Gerrit, newGerrit bool) error {
 	groups := defaultGroups()
 	absent := make([]gerritGroup, 0, len(groups))
 
@@ -247,7 +230,7 @@ func (s ComponentService) setUpAllProjects(
 		return nil
 	}
 
-	err := s.gerritClient.InitAllProjects(instance, s.PlatformService, gerritScriptsPath, podName)
+	err := s.gerritClient.InitAllProjects()
 	if err != nil {
 		return fmt.Errorf("failed to initialize Gerrit All-Projects project: %w", err)
 	}

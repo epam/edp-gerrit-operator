@@ -15,7 +15,6 @@ RUN apk upgrade --no-cache && apk add --no-cache git~=2.54 && git config --syste
 COPY ./dist/go-binary-${TARGETARCH} ${OPERATOR}
 
 COPY build/bin /usr/local/bin
-COPY build/configs /usr/local/configs
 
 RUN chmod u+x /usr/local/bin/user_setup && \
     chmod ugo+x /usr/local/bin/entrypoint && \
