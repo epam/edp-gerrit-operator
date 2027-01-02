@@ -3,6 +3,7 @@ Gopkg.lock
 build/_output
 build/_test
 bin/
+/release.md
 # # Created by https://www.gitignore.io/api/go,vim,emacs,visualstudiocode
 # ### Emacs ###
 # # -*- mode: gitignore; -*-

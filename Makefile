@@ -106,6 +106,10 @@ else
 	$(GITCHGLOG) -o CHANGELOG.md v2.16.0..
 endif
 
+.PHONY: release-notes
+release-notes: git-chglog	## generate release.md for the tag RELEASE_TAG
+	$(GITCHGLOG) --template .chglog/release.tpl.md -o release.md "$${RELEASE_TAG:?is not set}"
+
 .PHONY: api-docs
 api-docs: crdoc	## generate CRD docs
 	$(CRDOC) --resources deploy-templates/crds --output docs/api.md

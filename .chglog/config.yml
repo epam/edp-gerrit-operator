@@ -11,11 +11,15 @@ options:
   commits:
     filters:
       Type:
+        - build
         - chore
+        - ci
         - docs
         - feat
         - fix
+        - perf
         - refactor
+        - revert
         - style
         - test
 
@@ -25,22 +29,30 @@ options:
     title_order:
       - feat
       - fix
+      - perf
+      - revert
       - refactor
       - style
       - test
+      - build
+      - ci
       - chore
       - docs
     title_maps:
+      build: Build System
       chore: Routine
+      ci: Continuous Integration
       docs: Documentation
       feat: Features
       fix: Bug Fixes
+      perf: Performance Improvements
       refactor: Code Refactoring
+      revert: Reverted Changes
       style: Formatting
       test: Testing
 
   header:
-    pattern: "^(?:[A-Z]+-\\d+:\\s+)?(feat|fix|docs|style|refactor|test|chore)(?:\\([^)]*\\))?!?:\\s(.*)$"
+    pattern: "^(?:[A-Z]+-\\d+:\\s+)?(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\\([^)]*\\))?!?:\\s(.*)$"
     pattern_maps:
       - Type
       - Subject
