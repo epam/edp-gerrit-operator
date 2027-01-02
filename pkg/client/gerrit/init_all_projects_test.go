@@ -98,10 +98,8 @@ type gitGerrit struct {
 func newGitGerrit(t *testing.T, files map[string]string) *gitGerrit {
 	t.Helper()
 
-	// Without this, git uses the configuration, the credential helper and the proxy of the developer.
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("no_proxy", "127.0.0.1")
 	t.Setenv("TMPDIR", t.TempDir())
 
 	// Git sets these variables in a hook. They have priority over the directory of a Git command.
@@ -351,7 +349,7 @@ func TestClient_InitAllProjects_RefusedPush(t *testing.T) {
 	err := gerrit.setUp(t)
 	require.ErrorContains(t, err, "unable to push the configuration of All-Projects")
 	require.ErrorContains(t, err, "ERROR: commit: invalid project.config")
-	require.ErrorContains(t, err, "[remote rejected]")
+	require.ErrorContains(t, err, "command error on refs/meta/config: pre-receive hook declined")
 	assert.NotContains(t, err.Error(), "value")
 	assert.Equal(t, "2", gerrit.commits(t))
 
