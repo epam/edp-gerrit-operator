@@ -5,6 +5,7 @@ linters:
   default: none
   enable:
     - copyloopvar
+    - depguard
     - errcheck
     - ginkgolinter
     - govet
@@ -16,6 +17,15 @@ linters:
     - unparam
     - unused
   settings:
+    depguard:
+      rules:
+        product-code:
+          list-mode: lax
+          files:
+            - "!$test"
+          deny:
+            - pkg: os/exec$
+              desc: the operator image has no programs to run
     revive:
       rules:
         - name: comment-spacings
