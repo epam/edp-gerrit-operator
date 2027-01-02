@@ -2,11 +2,13 @@ package helper
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/pkg/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 	gerritClient "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit"
 	gerritService "github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit"
 )
@@ -30,6 +32,33 @@ func IsErrGerritNotFound(err error) bool {
 	return errors.As(err, &notFoundError)
 }
 
+type gerritInDeletionError struct {
+	name string
+}
+
+func (e gerritInDeletionError) Error() string {
+	return fmt.Sprintf("Gerrit resource %q is in deletion, nothing is written to Gerrit", e.name)
+}
+
+func IsErrGerritInDeletion(err error) bool {
+	var inDeletionError gerritInDeletionError
+	return errors.As(err, &inDeletionError)
+}
+
+// IsErrGerritGone is true for a Gerrit resource that does not exist or is in deletion. The delete of a child then makes
+// no call to Gerrit: a foreground delete removes the admin password first and waits for the child.
+func IsErrGerritGone(err error) bool {
+	return IsErrGerritNotFound(err) || IsErrGerritInDeletion(err)
+}
+
+func CheckGerritNotInDeletion(gerritInstance *gerritApi.Gerrit) error {
+	if gerritInstance.GetDeletionTimestamp().IsZero() {
+		return nil
+	}
+
+	return gerritInDeletionError{name: gerritInstance.Name}
+}
+
 type GerritObject struct {
 	Instance      client.Object
 	OwnerName     string
@@ -42,20 +71,20 @@ func ReconcileGerritObject(ctx context.Context, k8sClient client.Client, service
 	isDeleted := !obj.Instance.GetDeletionTimestamp().IsZero()
 
 	gerritInstance, err := findGerrit(ctx, k8sClient, obj.Instance, obj.OwnerName)
-	isGerritInDeletion := err == nil && !gerritInstance.GetDeletionTimestamp().IsZero()
+	if err != nil {
+		err = errors.Wrap(err, "unable to init gerrit client")
+	} else {
+		err = CheckGerritNotInDeletion(gerritInstance)
+	}
 
-	if isDeleted && (isGerritInDeletion || IsErrGerritNotFound(err)) {
+	if isDeleted && IsErrGerritGone(err) {
 		ctrl.LoggerFrom(ctx).Info("Gerrit resource is gone or in deletion, the object in Gerrit is not removed")
 
 		return removeFinalizer(ctx, k8sClient, obj.Instance, obj.FinalizerName)
 	}
 
-	if isGerritInDeletion {
-		return errors.Errorf("Gerrit resource %q is in deletion, nothing is written to Gerrit", gerritInstance.Name)
-	}
-
 	if err != nil {
-		return errors.Wrap(err, "unable to init gerrit client")
+		return err
 	}
 
 	cl, err := newGerritClient(service, gerritInstance)

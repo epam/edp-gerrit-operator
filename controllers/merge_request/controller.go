@@ -294,22 +294,32 @@ func (r *Reconcile) tryReconcile(
 		return status, errors.Wrap(err, "unable to create change")
 	}
 
-	abandonChange := func() error { return r.abandonChange(ctx, instance) }
-	if err := helper.TryToDelete(ctx, r.k8sClient, instance, finalizerName, abandonChange); err != nil {
-		return nil, err
-	}
-
 	if isDeleted {
-		return nil, nil
+		abandonChange := func() error { return r.abandonChange(ctx, instance) }
+
+		return nil, helper.TryToDelete(ctx, r.k8sClient, instance, finalizerName, abandonChange)
 	}
 
-	value, err := r.getChangeStatus(ctx, instance)
+	gClient, err := r.getGerritClient(ctx, instance)
+
+	// After each other error the request needs the finalizer: its delete abandons the change.
+	if !helper.IsErrGerritInDeletion(err) {
+		if finalizerErr := r.addFinalizer(ctx, instance); finalizerErr != nil {
+			return nil, finalizerErr
+		}
+	}
+
 	if err != nil {
-		return nil, errors.Wrap(err, "unable to get change status")
+		return nil, errors.Wrap(err, "unable to get change status: unable to get gerrit client")
+	}
+
+	change, err := gClient.ChangeGet(instance.Status.ChangeID)
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to get change status: unable to get change id")
 	}
 
 	status := instance.Status.DeepCopy()
-	status.Value = value
+	status.Value = change.Status
 
 	return status, nil
 }
@@ -323,6 +333,10 @@ func (r *Reconcile) createChange(ctx context.Context,
 		return nil, errors.Wrap(err, "unable to set the gerrit owner")
 	}
 
+	if err := helper.CheckGerritNotInDeletion(gerritInstance); err != nil {
+		return nil, err
+	}
+
 	if err := checkGitArguments(instance); err != nil {
 		return nil, err
 	}
@@ -333,10 +347,8 @@ func (r *Reconcile) createChange(ctx context.Context,
 		return nil, errors.Wrap(err, "unable to init git client")
 	}
 
-	if controllerutil.AddFinalizer(instance, finalizerName) {
-		if err := r.k8sClient.Update(ctx, instance); err != nil {
-			return nil, errors.Wrap(err, "unable to add the finalizer")
-		}
+	if err := r.addFinalizer(ctx, instance); err != nil {
+		return nil, err
 	}
 
 	// clone project
@@ -383,6 +395,14 @@ func (r *Reconcile) createChange(ctx context.Context,
 		ChangeURL: extractMrURL(pushMessage),
 		Value:     StatusNew,
 	}, nil
+}
+
+func (r *Reconcile) addFinalizer(ctx context.Context, instance *gerritApi.GerritMergeRequest) error {
+	if !controllerutil.AddFinalizer(instance, finalizerName) {
+		return nil
+	}
+
+	return errors.Wrap(r.k8sClient.Update(ctx, instance), "unable to add the finalizer")
 }
 
 func checkGitArguments(instance *gerritApi.GerritMergeRequest) error {
@@ -523,20 +543,6 @@ func commitMessage(commitMessage, changeID string) string {
 	return fmt.Sprintf("%s\n\nChange-Id: %s", commitMessage, changeID)
 }
 
-func (r *Reconcile) getChangeStatus(ctx context.Context, instance *gerritApi.GerritMergeRequest) (string, error) {
-	gClient, err := r.getGerritClient(ctx, instance)
-	if err != nil {
-		return "", errors.Wrap(err, "unable to get gerrit client")
-	}
-
-	change, err := gClient.ChangeGet(instance.Status.ChangeID)
-	if err != nil {
-		return "", errors.Wrap(err, "unable to get change id")
-	}
-
-	return change.Status, nil
-}
-
 func extractMrURL(pushMessage string) string {
 	return regexp.MustCompile(
 		`https?://(www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_+.~#?&/=]*)`).
@@ -549,8 +555,8 @@ func (r *Reconcile) abandonChange(ctx context.Context, instance *gerritApi.Gerri
 	}
 
 	gClient, err := r.getGerritClient(ctx, instance)
-	if helper.IsErrGerritNotFound(err) {
-		r.log.Info("Gerrit resource not found, the change is not abandoned", "name", instance.Name)
+	if helper.IsErrGerritGone(err) {
+		r.log.Info("Gerrit resource is gone or in deletion, the change is not abandoned", "name", instance.Name, "changeID", instance.Status.ChangeID)
 		return nil
 	}
 

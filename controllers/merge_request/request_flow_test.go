@@ -106,6 +106,18 @@ func newGerrit(name string) *gerritApi.Gerrit {
 	return &gerritApi.Gerrit{ObjectMeta: metaV1.ObjectMeta{Name: name, Namespace: testNamespace}}
 }
 
+func gerritOwner(name string) metaV1.OwnerReference {
+	return metaV1.OwnerReference{APIVersion: gerritApi.GroupVersion.String(), Kind: gerritKind, Name: name}
+}
+
+func gerritInDeletion() *gerritApi.Gerrit {
+	instance := newGerrit(testGerrit)
+	instance.Finalizers = []string{metaV1.FinalizerDeleteDependents}
+	instance.DeletionTimestamp = &metaV1.Time{Time: time.Now()}
+
+	return instance
+}
+
 func newMergeRequest() *gerritApi.GerritMergeRequest {
 	return &gerritApi.GerritMergeRequest{Spec: gerritApi.GerritMergeRequestSpec{ProjectName: testProject, SourceBranch: sourceBranch}}
 }
@@ -115,7 +127,7 @@ func gerritNamed(name string) any {
 }
 
 func TestReconcile_UsesOneGerrit(t *testing.T) {
-	otherGerrit := metaV1.OwnerReference{APIVersion: gerritApi.GroupVersion.String(), Kind: "Gerrit", Name: "other"}
+	otherGerrit := gerritOwner("other")
 	notGerrit := metaV1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "parent", Controller: helper.NewTrue()}
 
 	tests := []struct {
@@ -436,6 +448,89 @@ func TestReconcile_OutdatedCacheAfterError(t *testing.T) {
 	assert.Equal(t, StatusMerged, f.stored(t).Status.Value)
 }
 
+func TestReconcile_GerritInDeletion(t *testing.T) {
+	tests := []struct {
+		name       string
+		arguments  []string
+		changeID   string
+		owners     []metaV1.OwnerReference
+		finalizers []string
+	}{
+		{name: "no change"},
+		{name: "no change after a failed try", finalizers: []string{finalizerName}},
+		{name: "no change, the input is refused", arguments: []string{"--signoff"}},
+		{name: "change", changeID: testChangeID, finalizers: []string{finalizerName}},
+		{name: "change, owner", changeID: testChangeID, owners: []metaV1.OwnerReference{gerritOwner(testGerrit)}, finalizers: []string{finalizerName}},
+		{name: "change, no finalizer", changeID: testChangeID},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mergeRequest := newMergeRequest()
+			mergeRequest.Spec.AdditionalArguments = tt.arguments
+			mergeRequest.OwnerReferences = tt.owners
+			mergeRequest.Finalizers = tt.finalizers
+			mergeRequest.Status.ChangeID = tt.changeID
+
+			f := newRequestFixture(t, mergeRequest, interceptor.Funcs{}, gerritInDeletion())
+
+			assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
+
+			stored := f.stored(t)
+			assert.Contains(t, stored.Status.Value, `Gerrit resource "gerrit" is in deletion, nothing is written to Gerrit`)
+			assert.Equal(t, tt.changeID, stored.Status.ChangeID)
+			assert.Equal(t, tt.finalizers, stored.Finalizers)
+			assert.NotNil(t, helper.GetGerritOwner(stored.OwnerReferences), "Kubernetes deletes the request with the Gerrit resource")
+		})
+	}
+}
+
+func TestReconcile_FinalizerOfExistingChange(t *testing.T) {
+	tests := []struct {
+		name          string
+		objects       []client.Object
+		funcs         interceptor.Funcs
+		restClientErr error
+		wantStatus    string
+		wantNone      bool
+	}{
+		{name: "the change is read", objects: []client.Object{newGerrit(testGerrit)}, wantStatus: StatusMerged},
+		{name: "the REST client has an error", objects: []client.Object{newGerrit(testGerrit)}, restClientErr: errServer, wantStatus: errServer.Error()},
+		{name: "no Gerrit resource", wantStatus: "no root gerrits found"},
+		{
+			name: "the finalizer is not stored",
+			funcs: interceptor.Funcs{Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
+				return errServer
+			}},
+			wantStatus: "unable to add the finalizer: " + errServer.Error(),
+			wantNone:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mergeRequest := newMergeRequest()
+			mergeRequest.Status.ChangeID = testChangeID
+
+			f := newRequestFixture(t, mergeRequest, tt.funcs, tt.objects...)
+
+			if len(tt.objects) > 0 {
+				f.service.On("GetRestClient", gerritNamed(testGerrit)).Return(f.gerritClient, tt.restClientErr).Once()
+			}
+
+			if tt.wantStatus == StatusMerged {
+				f.gerritClient.On("ChangeGet", testChangeID).Return(&gerritClient.Change{Status: StatusMerged}, nil).Once()
+			}
+
+			f.reconcile(t)
+
+			stored := f.stored(t)
+			assert.Contains(t, stored.Status.Value, tt.wantStatus)
+			assert.Equal(t, !tt.wantNone, helper.ContainsString(stored.Finalizers, finalizerName))
+		})
+	}
+}
+
 func TestReconcile_PushAndRemoveCloneFail(t *testing.T) {
 	project := newProjectFixture(t)
 	project.gitClient.pushErr = errors.New("push is refused by the server")
@@ -579,7 +674,9 @@ func TestReconcile_Delete(t *testing.T) {
 	tests := []struct {
 		name          string
 		changeID      string
+		owners        []metaV1.OwnerReference
 		noGerrit      bool
+		gerritDeleted bool
 		foreign       bool
 		restClientErr error
 		change        *gerritClient.Change
@@ -591,6 +688,9 @@ func TestReconcile_Delete(t *testing.T) {
 		{name: "no change ID"},
 		{name: "no change ID, no Gerrit resource", noGerrit: true},
 		{name: "no Gerrit resource", changeID: testChangeID, noGerrit: true},
+		{name: "no change ID, Gerrit resource is in deletion", gerritDeleted: true},
+		{name: "Gerrit resource is in deletion", changeID: testChangeID, gerritDeleted: true},
+		{name: "owner is in deletion", changeID: testChangeID, owners: []metaV1.OwnerReference{gerritOwner(testGerrit)}, gerritDeleted: true},
 		{name: "the change is gone", changeID: testChangeID, changeErr: errNotFound},
 		{name: "the change is new", changeID: testChangeID, change: &gerritClient.Change{Status: StatusNew}, abandon: true},
 		{name: "the change goes before the abandon", changeID: testChangeID, change: &gerritClient.Change{Status: StatusNew}, abandon: true, abandonErr: errNotFound},
@@ -607,20 +707,23 @@ func TestReconcile_Delete(t *testing.T) {
 			mergeRequest := newMergeRequest()
 			mergeRequest.Finalizers = []string{finalizerName}
 			mergeRequest.Status.ChangeID = tt.changeID
+			mergeRequest.OwnerReferences = tt.owners
 
 			if tt.foreign {
 				mergeRequest.Finalizers = append(mergeRequest.Finalizers, "example.com/other")
 			}
 
 			var objects []client.Object
-			if !tt.noGerrit {
+			if tt.gerritDeleted {
+				objects = append(objects, gerritInDeletion())
+			} else if !tt.noGerrit {
 				objects = append(objects, newGerrit(testGerrit))
 			}
 
 			f := newRequestFixture(t, mergeRequest, interceptor.Funcs{}, objects...)
 			require.NoError(t, f.k8sClient.Delete(context.Background(), f.stored(t)))
 
-			if tt.changeID != "" && !tt.noGerrit {
+			if tt.changeID != "" && !tt.noGerrit && !tt.gerritDeleted {
 				f.service.On("GetRestClient", gerritNamed(testGerrit)).Return(f.gerritClient, tt.restClientErr).Once()
 			}
 

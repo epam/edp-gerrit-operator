@@ -332,3 +332,62 @@ func TestIsErrGerritNotFound(t *testing.T) {
 	assert.False(t, IsErrGerritNotFound(nil))
 	assert.False(t, IsErrGerritNotFound(k8sErrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, name)))
 }
+
+func TestGetGerritClient_GerritGone(t *testing.T) {
+	t.Parallel()
+
+	scheme := runtime.NewScheme()
+	require.NoError(t, gerritApi.AddToScheme(scheme))
+
+	secretNotFound := k8sErrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, "gerrit-admin-password")
+
+	tests := []struct {
+		name           string
+		gerrit         *metaV1.ObjectMeta
+		restClientErr  error
+		wantErr        string
+		wantInDeletion bool
+		wantGone       bool
+	}{
+		{name: "no deletion time", gerrit: &metaV1.ObjectMeta{}},
+		{name: "no deletion time, a finalizer", gerrit: &metaV1.ObjectMeta{Finalizers: []string{testFinalizer}}},
+		{name: "no deletion time, no password", gerrit: &metaV1.ObjectMeta{}, restClientErr: secretNotFound, wantErr: "unable to get rest client"},
+		{
+			name:           "in deletion",
+			gerrit:         &metaV1.ObjectMeta{Finalizers: []string{testFinalizer}, DeletionTimestamp: &metaV1.Time{Time: time.Now()}},
+			wantErr:        `Gerrit resource "gerrit" is in deletion, nothing is written to Gerrit`,
+			wantInDeletion: true,
+			wantGone:       true,
+		},
+		{name: "does not exist", wantErr: "no root gerrits found", wantGone: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			instance := &gerritApi.GerritMergeRequest{ObjectMeta: metaV1.ObjectMeta{Namespace: testNamespace, Name: "mr"}}
+			builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(instance)
+			service := gmock.NewInterface(t)
+
+			if tt.gerrit != nil {
+				tt.gerrit.Namespace, tt.gerrit.Name = testNamespace, testGerrit
+				builder.WithObjects(&gerritApi.Gerrit{ObjectMeta: *tt.gerrit})
+			}
+
+			if !tt.wantGone {
+				service.On("GetRestClient", mock.Anything).Return(gerritClientMocks.NewClientInterface(t), tt.restClientErr).Once()
+			}
+
+			_, err := GetGerritClient(context.Background(), builder.Build(), instance, "", service)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
+
+			assert.Equal(t, tt.wantInDeletion, IsErrGerritInDeletion(errors.Wrap(err, "test")))
+			assert.Equal(t, tt.wantGone, IsErrGerritGone(errors.Wrap(err, "test")))
+		})
+	}
+}

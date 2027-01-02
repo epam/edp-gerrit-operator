@@ -201,6 +201,10 @@ func GetGerritClient(ctx context.Context, cl client.Client, instance client.Obje
 		return nil, err
 	}
 
+	if err := CheckGerritNotInDeletion(gerritInstance); err != nil {
+		return nil, err
+	}
+
 	return newGerritClient(service, gerritInstance)
 }
 
