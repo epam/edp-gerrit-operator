@@ -6,6 +6,124 @@
 - Update current development version
 
 
+<a name="v2.28.0"></a>
+## [v2.28.0] - 2027-01-02
+### Features
+
+- Run the operator in a distroless image
+- Let Gerrit make the merge commit of a merge request
+- Fetch and push with the go-git library
+- Take the first admin password from the Secret
+- Replace ClusterRole admin with a narrow operator Role
+- Set up All-Projects with a push to Gerrit
+- Make the Gerrit admin account before the first start
+- Install Gerrit 3.14.6 by default
+- Remove the Keycloak code from the operator
+- Remove SSH from the operator and the chart
+- Delete the GerritReplicationConfig resource
+- Create the ci-gerrit GitServer secret, lift the Ingress limit
+
+### Bug Fixes
+
+- Correct the findings of the code scan
+- Write no group to a Gerrit that is in deletion
+- End a merge request delete with its Gerrit in deletion
+- End a child delete when its Gerrit is in deletion
+- Complete the create and delete of a GerritMergeRequest
+- Remove the objects of deleted Gerrit projects
+- End a delete when the Gerrit resource is gone
+- Remove the base path and the port of Gerrit
+- Create a deleted operator Secret again at once
+- Run the All-Projects setup until it is complete
+- Set a valid path type and Route path with a base path
+- Check the merge request project name and arguments
+- End each delete when the Gerrit object is gone
+- Confine merge request file paths to the project
+- Report each failure of the Gerrit setup
+- Trim the final slash of the Git base address
+
+### Testing
+
+- Serve the exec streams without a write after the end
+
+### Routine
+
+- Build one operator binary for each architecture
+- Pin the tool versions and complete the changelog
+- Update the Kubernetes libraries to v0.36.8
+- Update the Kubernetes libraries to v0.34.13
+- Update controller-gen to v0.19.0
+- Update current development version
+
+### BREAKING CHANGE:
+
+
+The operator container has no shell and no git. The user
+ID is 65532. Upgrade the chart and the image together: the chart runs
+/manager, which an older image does not have.
+
+spec.additionalArguments of GerritMergeRequest is removed.
+A merge has no rename detection: a rename in one branch and an edit of the
+same file in the other branch are a conflict. The committer of a merge
+commit is the Gerrit admin. The author does not change. A source branch
+with no common commit is merged. Gerrit removes the lines of commitMessage
+that start with #.
+
+Upgrade the chart and the operator image together: with an
+older operator the Gerrit pod waits for the Secret <name>-admin-token.
+Gerrit starts again one time. The operator does not replace the password of
+the account admin: Gerrit must accept the password of the Secret
+<name>-admin-password. This applies to gerrit.deploy=false, and to an
+account that still has the initial password: change it in Gerrit.
+
+The ServiceAccount of the operator loses the ClusterRole
+admin. A custom setup that uses this right of the ServiceAccount stops
+working: bind a Role of your own to it.
+
+The operator does not make the Gerrit account admin. With
+gerrit.deploy=false, make the account in your Gerrit, with the password of
+the Secret <name>-admin-password. Upgrade the chart and the operator image
+together.
+
+An entry of a changes ConfigMap can have only the keys
+path and contents. An entry with another key is refused. Remove the
+other keys.
+
+The operator escapes the names of projects, groups and
+accounts in each REST call. Write the plain name, for example team/app.
+A name with %2F in place of a slash does not work. Change it before you
+delete the resource: a delete with the old form leaves the access rights
+or the group member in Gerrit.
+The GerritGroupMember CRD has a new status field. Replace the CRD before
+the chart upgrade.
+
+The chart values gerrit.basePath and gerrit.port and the
+field spec.basePath of the Gerrit resource are removed. The chart ignores
+the two values. With gerrit.deploy=false, helm upgrade deletes the Ingress
+and the QuickLink main-keycloak of the release.
+
+additionalArguments of a GerritMergeRequest accepts only the
+options that the API docs name. Other options of git merge, for example
+--signoff, --log, --ff-only and --squash, give an error in the status.
+
+spec.keycloakSpec of Gerrit is deleted. Replace the CRD before
+helm install or helm upgrade: the older CRD requires the field and refuses the
+Gerrit resource of this chart. Delete the field from your own Gerrit manifests.
+
+Git access to Gerrit is HTTPS only. The Service has no node
+port: use the Ingress or the Route. Deleted: the CRD fields
+spec.sshPort and spec.sshUrl of Gerrit, the chart values global.gerritSSHPort
+and gerrit.sshHostKeys, the Secrets <gerrit>-admin, <gerrit>-ciuser-sshkey and
+<gerrit>-argocd-sshkey, the annotations edp.epam.com/ci-sshkey and
+edp.epam.com/argocd-sshkey. The lowest Gerrit version is 3.14. If the Secret
+<gerrit>-admin-password does not match Gerrit, the reconcile fails: the operator
+does not reset the password.
+
+The operator no longer reconciles GerritReplicationConfig.
+Helm keeps the installed CRD. To delete the CRD and all its resources:
+kubectl delete crd gerritreplicationconfigs.v2.edp.epam.com
+
+
 <a name="v2.27.0"></a>
 ## [v2.27.0] - 2026-12-17
 ### Bug Fixes
@@ -15,6 +133,7 @@
 
 ### Routine
 
+- Bump github.com/go-openapi/swag/yamlutils
 - Update current development version
 
 
@@ -51,6 +170,10 @@
 
 ### Routine
 
+- Bump github.com/go-git/go-git/v5 from 5.19.1 to 5.19.2
+- Bump golang.org/x/net from 0.54.0 to 0.55.0
+- Bump golang.org/x/crypto from 0.50.0 to 0.52.0
+- Bump github.com/go-git/go-git/v5 from 5.13.0 to 5.19.1
 - upgrade to Go 1.25, Kubernetes 1.34 API and golangci-lint v2
 - Update current development version ([#93](https://github.com/epam/edp-gerrit-operator/issues/93))
 
@@ -61,6 +184,9 @@
 
 - Update codeql and codecov scan gh actions ([#216](https://github.com/epam/edp-gerrit-operator/issues/216))
 - Allow overriding securityContext ([#88](https://github.com/epam/edp-gerrit-operator/issues/88))
+- Bump golang.org/x/net from 0.23.0 to 0.38.0
+- Bump github.com/go-git/go-git/v5 from 5.11.0 to 5.13.0
+- Bump github.com/cloudflare/circl from 1.3.7 to 1.6.1
 - Update current development version ([#80](https://github.com/epam/edp-gerrit-operator/issues/80))
 - Update tool versions in Dockerfile ([#77](https://github.com/epam/edp-gerrit-operator/issues/77))
 - Add ImagePullSecrets field support ([#77](https://github.com/epam/edp-gerrit-operator/issues/77))
@@ -120,6 +246,8 @@
 - Update oauth gerrit plugin instead of gerrit version ([#39](https://github.com/epam/edp-gerrit-operator/issues/39))
 - Bump gerrit image version to 3.7.9 ([#39](https://github.com/epam/edp-gerrit-operator/issues/39))
 - Bump to Go 1.22 ([#37](https://github.com/epam/edp-gerrit-operator/issues/37))
+- Bump golang.org/x/net from 0.19.0 to 0.23.0
+- Bump google.golang.org/protobuf from 1.28.1 to 1.33.0
 - Add codeowners file to the repo ([#31](https://github.com/epam/edp-gerrit-operator/issues/31))
 - Describe GerritMergeRequest CR spec ([#28](https://github.com/epam/edp-gerrit-operator/issues/28))
 - Update current development version ([#26](https://github.com/epam/edp-gerrit-operator/issues/26))
@@ -223,7 +351,8 @@
 <a name="v2.16.0"></a>
 ## [v2.16.0] - 2023-08-17
 
-[Unreleased]: https://github.com/epam/edp-gerrit-operator/compare/v2.27.0...HEAD
+[Unreleased]: https://github.com/epam/edp-gerrit-operator/compare/v2.28.0...HEAD
+[v2.28.0]: https://github.com/epam/edp-gerrit-operator/compare/v2.27.0...v2.28.0
 [v2.27.0]: https://github.com/epam/edp-gerrit-operator/compare/v2.26.0...v2.27.0
 [v2.26.0]: https://github.com/epam/edp-gerrit-operator/compare/v2.25.0...v2.26.0
 [v2.25.0]: https://github.com/epam/edp-gerrit-operator/compare/v2.24.0...v2.25.0
