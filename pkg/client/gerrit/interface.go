@@ -23,7 +23,7 @@ type ClientInterface interface {
 	CheckCredentials() (int, error)
 	GroupExists(groupName string) (bool, error)
 	InitAllProjects() error
+	HasAllProjectsSetup() (bool, error)
 	CreateUser(username string, password string, fullName string) error
-	ReplacePassword(url string, username string, currentPassword string, newPassword string) error
 	AddUserToGroups(userName string, groupNames []string) error
 }

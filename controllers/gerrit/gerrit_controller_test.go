@@ -52,6 +52,13 @@ func createClient(instance *gerritApi.Gerrit) client.Client {
 	return fake.NewClientBuilder().WithStatusSubresource(&gerritApi.Gerrit{}).WithObjects(instance).WithScheme(s).Build()
 }
 
+func newServiceMock() *gmock.Interface {
+	service := &gmock.Interface{}
+	service.On("CreateAdminSecrets", mock.Anything).Return(nil)
+
+	return service
+}
+
 func createGerritByStatus(status string) *gerritApi.Gerrit {
 	return &gerritApi.Gerrit{
 		Spec: gerritApi.GerritSpec{},
@@ -81,7 +88,8 @@ func TestReconcileGerrit_Reconcile_UpdateInstallStatusErr(t *testing.T) {
 	mc.On("Update").Return(errTest)
 
 	rg := ReconcileGerrit{
-		client: &mc,
+		client:  &mc,
+		service: newServiceMock(),
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -106,7 +114,8 @@ func TestReconcileGerrit_Reconcile_UpdateInstallStatus(t *testing.T) {
 	mc.On("Update").Return(nil)
 
 	rg := ReconcileGerrit{
-		client: &mc,
+		client:  &mc,
+		service: newServiceMock(),
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -134,7 +143,8 @@ func TestReconcileGerrit_Reconcile_UpdateEmptyStatusErr(t *testing.T) {
 
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
-		client: &mc,
+		client:  &mc,
+		service: newServiceMock(),
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -186,13 +196,13 @@ func TestReconcileGerrit_Reconcile_DeployErr(t *testing.T) {
 	cl := createClient(instance)
 
 	errTest := errors.New("test")
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(false, errTest)
 
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  cl,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -218,13 +228,13 @@ func TestReconcileGerrit_Reconcile_DeployNotReady(t *testing.T) {
 
 	cl := createClient(instance)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(false, nil)
 
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  cl,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -258,13 +268,13 @@ func TestReconcileGerrit_Reconcile_UpdateCreatedStatus(t *testing.T) {
 	mc.On("Status").Return(sw)
 	mc.On("Update").Return(errTest)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -295,13 +305,13 @@ func TestReconcileGerrit_Reconcile_ConfigureErr(t *testing.T) {
 	mc.On("Status").Return(sw)
 	mc.On("Update").Return(nil)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 	serviceMock.On("Configure", mock.Anything, instance).Return(errTest)
 
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -327,7 +337,7 @@ func TestReconcileGerrit_Reconcile_IsDeploymentReadyErr(t *testing.T) {
 
 	errTest := errors.New("test")
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil).Once()
 	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("IsDeploymentReady", instance).Return(true, errTest)
@@ -335,7 +345,7 @@ func TestReconcileGerrit_Reconcile_IsDeploymentReadyErr(t *testing.T) {
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -366,7 +376,7 @@ func TestReconcileGerrit_Reconcile_IsDeploymentReadyFalse(t *testing.T) {
 	mc.On("Status").Return(sw)
 	mc.On("Update").Return(nil)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil).Once()
 	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("IsDeploymentReady", instance).Return(false, nil)
@@ -374,7 +384,7 @@ func TestReconcileGerrit_Reconcile_IsDeploymentReadyFalse(t *testing.T) {
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -408,7 +418,7 @@ func TestReconcileGerrit_Reconcile_ExposeConfigurationErr(t *testing.T) {
 	mc.On("Status").Return(sw)
 	mc.On("Update").Return(nil)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil).Once()
 	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
@@ -417,7 +427,7 @@ func TestReconcileGerrit_Reconcile_ExposeConfigurationErr(t *testing.T) {
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -447,7 +457,7 @@ func TestReconcileGerrit_Reconcile_UpdateStatusExposeStartErr(t *testing.T) {
 	mc.On("Status").Return(sw)
 	mc.On("Update").Return(errTest)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
@@ -455,7 +465,7 @@ func TestReconcileGerrit_Reconcile_UpdateStatusExposeStartErr(t *testing.T) {
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -486,7 +496,7 @@ func TestReconcileGerrit_Reconcile_UpdateStatusExposeFinishErr(t *testing.T) {
 	mc.On("Status").Return(sw)
 	mc.On("Update").Return(errTest)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
@@ -494,7 +504,7 @@ func TestReconcileGerrit_Reconcile_UpdateStatusExposeFinishErr(t *testing.T) {
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -529,7 +539,7 @@ func TestReconcileGerrit_Reconcile_UpdateAvailableStatusErr(t *testing.T) {
 	mc.On("Status").Return(sw)
 	mc.On("Update").Return(errTest).Once()
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
@@ -537,7 +547,7 @@ func TestReconcileGerrit_Reconcile_UpdateAvailableStatusErr(t *testing.T) {
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -567,14 +577,14 @@ func TestReconcileGerrit_Reconcile_Valid(t *testing.T) {
 	sw.On("Update").Return(nil)
 	mc.On("Status").Return(sw)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 	serviceMock.On("ExposeConfiguration", mock.Anything, mock.Anything).Return(instance, nil)
 
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	req := reconcile.Request{
 		NamespacedName: nsn,
@@ -662,7 +672,7 @@ func TestReconcileGerrit_Reconcile_ConfigureUserNotFound(t *testing.T) {
 	sw.On("Update").Return(nil)
 	mc.On("Status").Return(sw)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 	serviceMock.On("Configure", mock.Anything, instance).
 		Return(gerritService.UserNotFoundError("user not found"))
@@ -670,7 +680,7 @@ func TestReconcileGerrit_Reconcile_ConfigureUserNotFound(t *testing.T) {
 
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	rs, err := rg.Reconcile(ctx, reconcile.Request{NamespacedName: nsn})
 
@@ -692,14 +702,14 @@ func TestReconcileGerrit_Reconcile_UpdateStatusConfiguredErr(t *testing.T) {
 	sw.On("Update").Return(errTest)
 	mc.On("Status").Return(sw)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	rs, err := rg.Reconcile(ctrl.LoggerInto(ctx, log), reconcile.Request{NamespacedName: nsn})
 
@@ -726,14 +736,14 @@ func TestReconcileGerrit_Reconcile_UpdateStatusExposeStartFromConfiguredErr(t *t
 	sw.On("Update").Return(errTest)
 	mc.On("Status").Return(sw)
 
-	serviceMock := gmock.Interface{}
+	serviceMock := newServiceMock()
 	serviceMock.On("IsDeploymentReady", instance).Return(true, nil)
 	serviceMock.On("Configure", mock.Anything, instance).Return(nil)
 
 	log := commonmock.NewLogr()
 	rg := ReconcileGerrit{
 		client:  &mc,
-		service: &serviceMock,
+		service: serviceMock,
 	}
 	rs, err := rg.Reconcile(ctrl.LoggerInto(ctx, log), reconcile.Request{NamespacedName: nsn})
 

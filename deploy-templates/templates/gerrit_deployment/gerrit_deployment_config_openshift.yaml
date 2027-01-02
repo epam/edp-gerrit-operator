@@ -87,6 +87,9 @@ spec:
             - mountPath: /docker-entrypoint-init.d/admin-account
               name: init-scripts
               subPath: admin-account
+            - mountPath: /run/secrets/gerrit-admin
+              name: admin-token
+              readOnly: true
       dnsPolicy: ClusterFirst
       restartPolicy: Always
       schedulerName: default-scheduler
@@ -101,6 +104,10 @@ spec:
         - name: init-scripts
           configMap:
             name: {{ .Values.gerrit.name }}-init-scripts
+        # The operator makes this Secret.
+        - name: admin-token
+          secret:
+            secretName: {{ .Values.gerrit.name }}-admin-token
       {{- with .Values.gerrit.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

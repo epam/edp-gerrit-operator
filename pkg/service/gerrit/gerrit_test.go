@@ -114,22 +114,6 @@ func Test_setAnnotation(t *testing.T) {
 	assert.Equal(t, map[string]string{key: value, oldK: oldV}, inst.Annotations)
 }
 
-func TestComponentService_Configure_CreateSecretErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
-	ks := &runtime.Scheme{}
-	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	errTest := errors.New("test")
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(errTest)
-
-	err := CS.Configure(context.Background(), instance)
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
-}
-
 func TestComponentService_Configure_CheckCredentialsErr(t *testing.T) {
 	instance := CreateGerritInstance()
 	ps := &pmock.PlatformService{}
@@ -143,7 +127,6 @@ func TestComponentService_Configure_CheckCredentialsErr(t *testing.T) {
 	}
 
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
 
 	err := CS.Configure(context.Background(), instance)
@@ -270,7 +253,6 @@ func TestComponentService_Configure_CreateGroups(t *testing.T) {
 	}
 
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
 
 	gerritClient.On("InitNewRestClient", instance, ":///a/", "admin", "o").Return(nil)

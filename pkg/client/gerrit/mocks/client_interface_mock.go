@@ -332,6 +332,34 @@ func (_m *ClientInterface) GroupExists(groupName string) (bool, error) {
 	return r0, r1
 }
 
+// HasAllProjectsSetup provides a mock function with no fields
+func (_m *ClientInterface) HasAllProjectsSetup() (bool, error) {
+	ret := _m.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for HasAllProjectsSetup")
+	}
+
+	var r0 bool
+	var r1 error
+	if rf, ok := ret.Get(0).(func() (bool, error)); ok {
+		return rf()
+	}
+	if rf, ok := ret.Get(0).(func() bool); ok {
+		r0 = rf()
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+
+	if rf, ok := ret.Get(1).(func() error); ok {
+		r1 = rf()
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // InitAllProjects provides a mock function with no fields
 func (_m *ClientInterface) InitAllProjects() error {
 	ret := _m.Called()
@@ -426,24 +454,6 @@ func (_m *ClientInterface) ListProjects(_type string) ([]gerrit.Project, error) 
 	}
 
 	return r0, r1
-}
-
-// ReplacePassword provides a mock function with given fields: url, username, currentPassword, newPassword
-func (_m *ClientInterface) ReplacePassword(url string, username string, currentPassword string, newPassword string) error {
-	ret := _m.Called(url, username, currentPassword, newPassword)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ReplacePassword")
-	}
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(string, string, string, string) error); ok {
-		r0 = rf(url, username, currentPassword, newPassword)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
 }
 
 // SetProjectParent provides a mock function with given fields: projectName, parentName

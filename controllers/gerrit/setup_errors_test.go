@@ -17,7 +17,7 @@ import (
 	gerritService "github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit"
 )
 
-// A Secret other than the one of admin comes only from the step that exposes the configuration.
+// A Secret other than the two of admin comes only from the step that exposes the configuration.
 func TestReconcileGerrit_Reconcile_SetupDidNotRun(t *testing.T) {
 	t.Parallel()
 
@@ -64,8 +64,9 @@ func TestReconcileGerrit_Reconcile_SetupDidNotRun(t *testing.T) {
 			assert.Contains(t, stored.Status.Error, tt.wantErr)
 			assert.NotContains(t, stored.Status.Error, "stored-value")
 
-			ps.AssertNumberOfCalls(t, "CreateSecret", 1)
+			ps.AssertNumberOfCalls(t, "CreateSecret", 2)
 			ps.AssertCalled(t, "CreateSecret", mock.Anything, instance.Name+"-admin-password", mock.Anything, mock.Anything)
+			ps.AssertCalled(t, "CreateSecret", mock.Anything, instance.Name+"-admin-token", mock.Anything, mock.Anything)
 		})
 	}
 }

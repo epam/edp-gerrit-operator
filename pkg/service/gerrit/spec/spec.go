@@ -27,8 +27,6 @@ const (
 
 	GerritDefaultAdminUser = "admin"
 
-	GerritDefaultAdminPassword = "secret"
-
 	GerritRestApiUrlPath = "a/"
 
 	GerritPort = "8080"
@@ -54,6 +52,9 @@ const (
 	GerritArgoUser = "argocd"
 
 	GerritAdminSecretPostfix = "admin-password"
+
+	// GerritAdminTokenSecretPostfix is also in the workload templates of the chart.
+	GerritAdminTokenSecretPostfix = "admin-token"
 
 	GerritDefaultCiUserSecretPostfix = "ciuser-password"
 
