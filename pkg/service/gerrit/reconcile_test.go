@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	coreV1Api "k8s.io/api/core/v1"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -105,7 +104,6 @@ func newReconcileEnv(t *testing.T, server *restGerrit, secrets ...*coreV1Api.Sec
 	cl, instance := storeGerrit(t, instance)
 
 	ps, clientset, _ := newSecretStore(t, secrets...)
-	ps.On("GetPods", namespace, mock.Anything).Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, 1)}, nil)
 
 	return &reconcileEnv{
 		service: ComponentService{

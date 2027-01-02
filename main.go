@@ -102,6 +102,9 @@ func main() {
 	}
 }
 
+// +kubebuilder:rbac:groups=coordination.k8s.io,namespace=placeholder,resources=leases,verbs=get;create;update
+// +kubebuilder:rbac:groups="";events.k8s.io,namespace=placeholder,resources=events,verbs=create;patch
+
 func initManager(metricsAddr, probeAddr string, enableLeaderElection bool) (ctrl.Manager, error) {
 	ns, err := helper.GetWatchNamespace()
 	if err != nil {

@@ -105,6 +105,8 @@ func onlyDelete() predicate.Predicate {
 // +kubebuilder:rbac:groups=v2.edp.epam.com,namespace=placeholder,resources=gerrits/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=v2.edp.epam.com,namespace=placeholder,resources=gerrits/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",namespace=placeholder,resources=secrets,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=apps,namespace=placeholder,resources=deployments,verbs=get
+// +kubebuilder:rbac:groups=apps.openshift.io,namespace=placeholder,resources=deploymentconfigs,verbs=get
 
 func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
@@ -155,7 +157,7 @@ func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Reque
 	dIsReady, err := r.service.IsDeploymentReady(instance)
 	if err != nil {
 		msg := fmt.Sprintf("Failed to check Deployment for %s/%s object!", instance.Namespace, instance.Name)
-		log.Info(msg)
+		log.Info(msg, "reason", err.Error())
 
 		return reconcile.Result{RequeueAfter: RequeueTime10}, nil
 	}

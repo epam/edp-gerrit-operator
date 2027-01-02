@@ -7,52 +7,14 @@ metadata:
   name: edp-{{ .Values.name }}
 rules:
 - apiGroups:
-    - '*'
+    - ''
   attributeRestrictions: null
   resources:
-    - securitycontextconstraints
+    - configmaps
   verbs:
-    - create
-    - delete
     - get
     - list
-    - patch
-    - update
-- apiGroups:
-    - '*'
-  attributeRestrictions: null
-  resources:
-    - gerritgroups
-    - gerritgroups/status
-    - gerrits
-    - gerrits/finalizers
-    - gerrits/status
-  verbs:
-    - '*'
-- apiGroups:
-    - '*'
-  attributeRestrictions: null
-  resources:
-    - events
-    - gerritgroupmembers
-    - gerritgroupmembers/finalizers
-    - gerritgroupmembers/status
-    - gerritgroups
-    - gerritgroups/status
-    - gerritmergerequests
-    - gerritmergerequests/finalizers
-    - gerritmergerequests/status
-    - gerritprojectaccesses
-    - gerritprojectaccesses/finalizers
-    - gerritprojectaccesses/status
-    - gerritprojects
-    - gerritprojects/finalizers
-    - gerritprojects/status
-    - gerrits
-    - gerrits/finalizers
-    - gerrits/status
-  verbs:
-    - '*'
+    - watch
 - apiGroups:
     - ''
   attributeRestrictions: null
@@ -64,6 +26,29 @@ rules:
     - list
     - watch
 - apiGroups:
+    - ''
+    - events.k8s.io
+  attributeRestrictions: null
+  resources:
+    - events
+  verbs:
+    - create
+    - patch
+- apiGroups:
+    - apps
+  attributeRestrictions: null
+  resources:
+    - deployments
+  verbs:
+    - get
+- apiGroups:
+    - apps.openshift.io
+  attributeRestrictions: null
+  resources:
+    - deploymentconfigs
+  verbs:
+    - get
+- apiGroups:
     - coordination.k8s.io
   attributeRestrictions: null
   resources:
@@ -71,6 +56,49 @@ rules:
   verbs:
     - create
     - get
+    - update
+- apiGroups:
+    - v2.edp.epam.com
+  attributeRestrictions: null
+  resources:
+    - gerritgroupmembers
+    - gerritgroups
+    - gerritmergerequests
+    - gerritprojectaccesses
+    - gerritprojects
+    - gerrits
+  verbs:
+    - create
+    - delete
+    - get
     - list
+    - patch
+    - update
+    - watch
+- apiGroups:
+    - v2.edp.epam.com
+  attributeRestrictions: null
+  resources:
+    - gerritgroupmembers/finalizers
+    - gerritgroups/finalizers
+    - gerritmergerequests/finalizers
+    - gerritprojectaccesses/finalizers
+    - gerritprojects/finalizers
+    - gerrits/finalizers
+  verbs:
+    - update
+- apiGroups:
+    - v2.edp.epam.com
+  attributeRestrictions: null
+  resources:
+    - gerritgroupmembers/status
+    - gerritgroups/status
+    - gerritmergerequests/status
+    - gerritprojectaccesses/status
+    - gerritprojects/status
+    - gerrits/status
+  verbs:
+    - get
+    - patch
     - update
 {{ end }}

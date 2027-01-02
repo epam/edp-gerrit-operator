@@ -2,12 +2,9 @@ package platform
 
 import (
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/pkg/errors"
-	coreV1Api "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -25,20 +22,14 @@ const (
 
 // PlatformService defines common behavior of the services for the supported platforms.
 type PlatformService interface {
-	GetPods(namespace string, filter *metav1.ListOptions) (*coreV1Api.PodList, error)
-
 	// GetExternalEndpoint returns host and scheme associated with the object.
 	GetExternalEndpoint(namespace, name string) (string, string, error)
-
-	ExecInPod(namespace, podName string, command []string) (io.Reader, io.Reader, error)
 
 	GetSecretData(namespace, name string) (map[string][]byte, error)
 
 	CreateSecret(gerrit *gerritApi.Gerrit, name string, data map[string][]byte, labels map[string]string) error
 
 	IsDeploymentReady(instance *gerritApi.Gerrit) (bool, error)
-
-	CreateConfigMap(instance *gerritApi.Gerrit, configMapName string, configMapData map[string]string) error
 }
 
 // NewService creates a new instance of the platform.Service type using scheme parameter provided.

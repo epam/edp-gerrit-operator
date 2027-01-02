@@ -7,11 +7,7 @@ import (
 	"os"
 
 	appsV1client "github.com/openshift/client-go/apps/clientset/versioned/typed/apps/v1"
-	authV1Client "github.com/openshift/client-go/authorization/clientset/versioned/typed/authorization/v1"
-	projectV1Client "github.com/openshift/client-go/project/clientset/versioned/typed/project/v1"
 	routeV1Client "github.com/openshift/client-go/route/clientset/versioned/typed/route/v1"
-	securityV1Client "github.com/openshift/client-go/security/clientset/versioned/typed/security/v1"
-	templateV1Client "github.com/openshift/client-go/template/clientset/versioned/typed/template/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -27,12 +23,8 @@ import (
 type OpenshiftService struct {
 	k8s.K8SService
 
-	authClient     *authV1Client.AuthorizationV1Client
-	templateClient *templateV1Client.TemplateV1Client
-	projectClient  *projectV1Client.ProjectV1Client
-	securityClient *securityV1Client.SecurityV1Client
-	appClient      *appsV1client.AppsV1Client
-	routeClient    routeV1Client.RouteV1Interface
+	appClient   *appsV1client.AppsV1Client
+	routeClient routeV1Client.RouteV1Interface
 }
 
 const (
@@ -46,30 +38,6 @@ func (s *OpenshiftService) Init(config *rest.Config, scheme *runtime.Scheme) err
 		helpers.LogError(err)
 		return fmt.Errorf("failed to init k8s client: %w", err)
 	}
-
-	templateClient, err := templateV1Client.NewForConfig(config)
-	if err != nil {
-		helpers.LogError(err)
-		return fmt.Errorf("failed to create TemplateV1Client: %w", err)
-	}
-
-	s.templateClient = templateClient
-
-	projectClient, err := projectV1Client.NewForConfig(config)
-	if err != nil {
-		helpers.LogError(err)
-		return fmt.Errorf("failed to create ProjectV1Client: %w", err)
-	}
-
-	s.projectClient = projectClient
-
-	securityClient, err := securityV1Client.NewForConfig(config)
-	if err != nil {
-		helpers.LogError(err)
-		return fmt.Errorf("failed to create SecurityV1Client: %w", err)
-	}
-
-	s.securityClient = securityClient
 
 	appClient, err := appsV1client.NewForConfig(config)
 	if err != nil {
@@ -86,14 +54,6 @@ func (s *OpenshiftService) Init(config *rest.Config, scheme *runtime.Scheme) err
 	}
 
 	s.routeClient = routeClient
-
-	authClient, err := authV1Client.NewForConfig(config)
-	if err != nil {
-		helpers.LogError(err)
-		return fmt.Errorf("failed to create AuthorizationV1Client: %w", err)
-	}
-
-	s.authClient = authClient
 
 	return nil
 }
