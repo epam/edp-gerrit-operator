@@ -9,8 +9,6 @@ import (
 
 	"github.com/dchest/uniuri"
 	"github.com/pkg/errors"
-	coreV1Api "k8s.io/api/core/v1"
-	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -136,10 +134,6 @@ func (s ComponentService) Configure(ctx context.Context, instance *gerritApi.Ger
 	gerritAdminPassword, err := s.getGerritAdminPassword(instance)
 	if err != nil {
 		return errors.Wrapf(err, "failed to get Gerrit admin password from secret for %s/%s", instance.Namespace, instance.Name)
-	}
-
-	if _, err = s.getGerritPodName(instance); err != nil {
-		return fmt.Errorf("unable to determine Gerrit pod name: %w", err)
 	}
 
 	err = s.gerritClient.InitNewRestClient(instance, gerritApiUrl, spec.GerritDefaultAdminUser, gerritAdminPassword)
@@ -393,26 +387,6 @@ func (s ComponentService) getGerritAdminPassword(instance *gerritApi.Gerrit) (st
 	}
 
 	return string(gerritAdminCredentials[password]), nil
-}
-
-func (s ComponentService) getGerritPodName(instance *gerritApi.Gerrit) (string, error) {
-	selector := "app=" + instance.Name
-
-	podList, err := s.PlatformService.GetPods(instance.Namespace, &metaV1.ListOptions{LabelSelector: selector})
-	if err != nil {
-		return "", err
-	}
-
-	// An evicted pod stays in the list after its replacement runs.
-	pods := slices.DeleteFunc(podList.Items, func(pod coreV1Api.Pod) bool {
-		return pod.Status.Phase == coreV1Api.PodFailed || pod.Status.Phase == coreV1Api.PodSucceeded
-	})
-
-	if len(pods) != 1 {
-		return "", fmt.Errorf("found %d pods with the label %s, expected 1", len(pods), selector)
-	}
-
-	return pods[0].Name, nil
 }
 
 // bootstrapAdminPassword replaces the initial admin password with adminPassword.

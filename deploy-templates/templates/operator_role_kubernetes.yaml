@@ -7,38 +7,13 @@ metadata:
   name: edp-{{ .Values.name }}
 rules:
 - apiGroups:
-    - '*'
+    - ''
   resources:
-    - gerrits
-    - gerrits/finalizers
-    - gerrits/status
-    - gerritgroups
-    - gerritgroups/status
+    - configmaps
   verbs:
-    - '*'
-- apiGroups:
-    - '*'
-  resources:
-    - gerrits
-    - gerrits/finalizers
-    - gerrits/status
-    - gerritgroups
-    - gerritgroups/status
-    - gerritgroupmembers
-    - gerritgroupmembers/status
-    - gerritgroupmembers/finalizers
-    - gerritprojectaccesses
-    - gerritprojectaccesses/status
-    - gerritprojectaccesses/finalizers
-    - gerritprojects
-    - gerritprojects/status
-    - gerritprojects/finalizers
-    - gerritmergerequests
-    - gerritmergerequests/status
-    - gerritmergerequests/finalizers
-    - events
-  verbs:
-    - '*'
+    - get
+    - list
+    - watch
 - apiGroups:
     - ''
   resources:
@@ -49,12 +24,66 @@ rules:
     - list
     - watch
 - apiGroups:
+    - ''
+    - events.k8s.io
+  resources:
+    - events
+  verbs:
+    - create
+    - patch
+- apiGroups:
+    - apps
+  resources:
+    - deployments
+  verbs:
+    - get
+- apiGroups:
     - coordination.k8s.io
   resources:
     - leases
   verbs:
     - create
     - get
+    - update
+- apiGroups:
+    - v2.edp.epam.com
+  resources:
+    - gerritgroupmembers
+    - gerritgroups
+    - gerritmergerequests
+    - gerritprojectaccesses
+    - gerritprojects
+    - gerrits
+  verbs:
+    - create
+    - delete
+    - get
     - list
+    - patch
+    - update
+    - watch
+- apiGroups:
+    - v2.edp.epam.com
+  resources:
+    - gerritgroupmembers/finalizers
+    - gerritgroups/finalizers
+    - gerritmergerequests/finalizers
+    - gerritprojectaccesses/finalizers
+    - gerritprojects/finalizers
+    - gerrits/finalizers
+  verbs:
+    - update
+- apiGroups:
+    - v2.edp.epam.com
+  resources:
+    - gerritgroupmembers/status
+    - gerritgroups/status
+    - gerritmergerequests/status
+    - gerritprojectaccesses/status
+    - gerritprojects/status
+    - gerrits/status
+  verbs:
+    - get
+    - patch
     - update
 {{ end }}

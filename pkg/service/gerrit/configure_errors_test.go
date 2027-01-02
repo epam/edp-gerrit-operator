@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	coreV1Api "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -27,7 +26,6 @@ func expectConfigure(ps *pmock.PlatformService, gc *gerritClientMocks.ClientInte
 	ps.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", mock.Anything, mock.Anything).
 		Return(map[string][]byte{password: []byte(testStoredPassword)}, nil)
-	ps.On("GetPods", mock.Anything, mock.Anything).Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, 1)}, nil)
 	gc.On("InitNewRestClient", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 	gc.On("CheckCredentials").Return(http.StatusOK, nil)
 	gc.On("GroupExists", mock.Anything).Return(true, nil)

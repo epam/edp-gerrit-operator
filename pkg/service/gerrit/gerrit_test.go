@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/resty.v1"
 	appsv1 "k8s.io/api/apps/v1"
-	coreV1Api "k8s.io/api/core/v1"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -131,30 +130,6 @@ func TestComponentService_Configure_CreateSecretErr(t *testing.T) {
 	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
 }
 
-func TestComponentService_Configure_GetPodsErr(t *testing.T) {
-	instance := CreateGerritInstance()
-	ps := &pmock.PlatformService{}
-	kc := fake.NewClientBuilder().Build()
-	ks := &runtime.Scheme{}
-	CS := ComponentService{PlatformService: ps, client: kc, k8sScheme: ks}
-	secretName := fmt.Sprintf("%v-admin-password", instance.Name)
-	secretData := map[string][]byte{
-		"password": {'o'},
-	}
-	podList := &coreV1Api.PodList{}
-	errTest := errors.New("test")
-
-	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
-	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
-	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
-	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, errTest)
-
-	err := CS.Configure(context.Background(), instance)
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), errTest.Error()))
-	assert.Contains(t, err.Error(), "unable to determine Gerrit pod name")
-}
-
 func TestComponentService_Configure_CheckCredentialsErr(t *testing.T) {
 	instance := CreateGerritInstance()
 	ps := &pmock.PlatformService{}
@@ -166,16 +141,10 @@ func TestComponentService_Configure_CheckCredentialsErr(t *testing.T) {
 	secretData := map[string][]byte{
 		"password": {'o'},
 	}
-	podList := &coreV1Api.PodList{
-		Items: []coreV1Api.Pod{{
-			TypeMeta: metaV1.TypeMeta{},
-		}},
-	}
 
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
 	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
-	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, nil)
 
 	err := CS.Configure(context.Background(), instance)
 	assert.Error(t, err)
@@ -300,16 +269,9 @@ func TestComponentService_Configure_CreateGroups(t *testing.T) {
 		"password": {'o'},
 	}
 
-	podList := &coreV1Api.PodList{
-		Items: []coreV1Api.Pod{{
-			TypeMeta: metaV1.TypeMeta{},
-		}},
-	}
-
 	ps.On("GetExternalEndpoint", instance.Namespace, instance.Name).Return("", "", nil)
 	ps.On("CreateSecret", instance, instance.Name+"-admin-password", mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", instance.Namespace, secretName).Return(secretData, nil)
-	ps.On("GetPods", instance.Namespace, &metaV1.ListOptions{LabelSelector: "app=" + instance.Name}).Return(podList, nil)
 
 	gerritClient.On("InitNewRestClient", instance, ":///a/", "admin", "o").Return(nil)
 	gerritClient.On("CheckCredentials").Return(200, nil)

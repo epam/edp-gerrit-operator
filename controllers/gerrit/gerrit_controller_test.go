@@ -202,10 +202,11 @@ func TestReconcileGerrit_Reconcile_DeployErr(t *testing.T) {
 	loggerSink, ok := log.GetSink().(*commonmock.Logger)
 	assert.True(t, ok)
 
-	_, ok = loggerSink.InfoMessages()[fmt.Sprintf("Failed to check Deployment for %v/%v object!",
+	values, ok := loggerSink.InfoMessages()[fmt.Sprintf("Failed to check Deployment for %v/%v object!",
 		instance.Namespace, instance.Name)]
 
 	assert.True(t, ok)
+	assert.Contains(t, values, errTest.Error())
 	assert.NoError(t, err)
 	assert.Equal(t, reconcile.Result{RequeueAfter: 10 * time.Second}, rs)
 }

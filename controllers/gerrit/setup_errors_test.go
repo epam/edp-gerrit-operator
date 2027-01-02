@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	coreV1Api "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -24,15 +23,12 @@ func TestReconcileGerrit_Reconcile_SetupDidNotRun(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		pods        int
 		loginStatus int
 		wantErr     string
 	}{
-		{name: "no pod", pods: 0, loginStatus: http.StatusOK, wantErr: "found 0 pods"},
-		{name: "two pods", pods: 2, loginStatus: http.StatusOK, wantErr: "found 2 pods"},
-		{name: "server error at the login check", pods: 1, loginStatus: http.StatusServiceUnavailable, wantErr: "status 503"},
-		{name: "first error status", pods: 1, loginStatus: http.StatusBadRequest, wantErr: "status 400"},
-		{name: "last error status", pods: 1, loginStatus: http.StatusHTTPVersionNotSupported, wantErr: "status 505"},
+		{name: "server error at the login check", loginStatus: http.StatusServiceUnavailable, wantErr: "status 503"},
+		{name: "first error status", loginStatus: http.StatusBadRequest, wantErr: "status 400"},
+		{name: "last error status", loginStatus: http.StatusHTTPVersionNotSupported, wantErr: "status 505"},
 	}
 
 	for _, tt := range tests {
@@ -54,8 +50,6 @@ func TestReconcileGerrit_Reconcile_SetupDidNotRun(t *testing.T) {
 			ps.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 			ps.On("GetSecretData", mock.Anything, mock.Anything).
 				Return(map[string][]byte{"password": []byte("stored-value")}, nil)
-			ps.On("GetPods", mock.Anything, mock.Anything).
-				Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, tt.pods)}, nil)
 
 			rg := ReconcileGerrit{client: cl, service: gerritService.NewComponentService(ps, cl, cl.Scheme())}
 

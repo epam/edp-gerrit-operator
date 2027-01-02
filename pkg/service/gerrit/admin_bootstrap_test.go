@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	coreV1Api "k8s.io/api/core/v1"
 
 	pmock "github.com/epam/edp-gerrit-operator/v2/mock/platform"
 	"github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit"
@@ -30,7 +29,6 @@ func newBootstrapEnv(t *testing.T, storedStatus int) (ComponentService, *gerritC
 	ps.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", mock.Anything, mock.Anything).
 		Return(map[string][]byte{password: []byte(testStoredPassword)}, nil)
-	ps.On("GetPods", mock.Anything, mock.Anything).Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, 1)}, nil)
 
 	gc := &gerritClientMocks.ClientInterface{}
 	gc.On("InitNewRestClient", mock.Anything, testRestURL, "admin", testStoredPassword).Return(nil)
