@@ -19,6 +19,7 @@ type ClientInterface interface {
 	ListProjectBranches(projectName string) ([]Branch, error)
 	ChangeAbandon(changeID string) error
 	ChangeGet(changeID string) (*Change, error)
+	CreateMergeChange(merge MergeChange) (*Change, error)
 	InitNewRestClient(instance *gerritApi.Gerrit, url string, user string, password string) error
 	CheckCredentials() (int, error)
 	GroupExists(groupName string) (bool, error)

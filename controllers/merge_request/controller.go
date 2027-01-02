@@ -36,13 +36,11 @@ import (
 )
 
 const (
-	gerritKind            = "Gerrit"
-	finalizerName         = "merge_request.gerrit.finalizer.name"
-	StatusNew             = "NEW"
-	StatusAbandoned       = "ABANDONED"
-	StatusMerged          = "MERGED"
-	MergeArgNoFastForward = "--no-ff"
-	MergeArgCommitMessage = "-m"
+	gerritKind      = "Gerrit"
+	finalizerName   = "merge_request.gerrit.finalizer.name"
+	StatusNew       = "NEW"
+	StatusAbandoned = "ABANDONED"
+	StatusMerged    = "MERGED"
 )
 
 type Reconcile struct {
@@ -56,10 +54,8 @@ type Reconcile struct {
 type GitClient interface {
 	Clone(projectName string) (projectPath string, err error)
 	RemoveClone(projectName string) error
-	Merge(projectName, sourceBranch, targetBranch string, options ...string) error
 	Push(projectName string, remote string, refSpecs ...string) (pushOutput string, retErr error)
 	GenerateChangeID() (string, error)
-	SetProjectUser(projectName string, user *git.User) error
 	CheckoutBranch(projectName, branch string) error
 	Commit(projectName, message string, files []string, user *git.User) error
 	CheckFilePath(projectName, filePath string, remove bool) (string, error)
@@ -70,6 +66,7 @@ type GitClient interface {
 type GerritClient interface {
 	ChangeAbandon(changeID string) error
 	ChangeGet(changeID string) (*gerritClient.Change, error)
+	CreateMergeChange(merge gerritClient.MergeChange) (*gerritClient.Change, error)
 }
 
 type MRConfigMapFile struct {
@@ -342,6 +339,10 @@ func (r *Reconcile) createChange(ctx context.Context,
 		return nil, err
 	}
 
+	if instance.Spec.SourceBranch != "" {
+		return r.createMergeChange(ctx, instance)
+	}
+
 	// init git client
 	gitClient, err := r.getGitClient(gerritInstance)
 	if err != nil {
@@ -364,23 +365,14 @@ func (r *Reconcile) createChange(ctx context.Context,
 		}
 	}()
 
-	// generate change id for commit or merge
 	changeID, err := gitClient.GenerateChangeID()
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to generate change id")
 	}
 
-	// perform merge or commit files from config map
-	if instance.Spec.SourceBranch != "" {
-		err = mergeBranches(instance, gitClient, changeID)
-		if err != nil {
-			return nil, errors.Wrap(err, "unable to perform merge")
-		}
-	} else {
-		err = r.commitFiles(ctx, instance, gitClient, changeID)
-		if err != nil {
-			return nil, errors.Wrap(err, "unable to commit files")
-		}
+	err = r.commitFiles(ctx, instance, gitClient, changeID)
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to commit files")
 	}
 
 	// push changes for review
@@ -395,6 +387,47 @@ func (r *Reconcile) createChange(ctx context.Context,
 		ChangeID:  changeID,
 		ChangeURL: extractMrURL(pushMessage),
 		Value:     StatusNew,
+	}, nil
+}
+
+func (r *Reconcile) createMergeChange(
+	ctx context.Context, instance *gerritApi.GerritMergeRequest,
+) (*gerritApi.GerritMergeRequestStatus, error) {
+	gClient, err := r.getGerritClient(ctx, instance)
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to get gerrit client")
+	}
+
+	if err := r.addFinalizer(ctx, instance); err != nil {
+		return nil, err
+	}
+
+	changeID, err := (&git.Client{}).GenerateChangeID()
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to generate change id")
+	}
+
+	change, err := gClient.CreateMergeChange(gerritClient.MergeChange{
+		Project:      instance.Spec.ProjectName,
+		SourceBranch: instance.Spec.SourceBranch,
+		TargetBranch: instance.TargetBranch(),
+		Message:      commitMessage(instance.CommitMessage(), changeID),
+		AuthorName:   instance.Spec.AuthorName,
+		AuthorEmail:  instance.Spec.AuthorEmail,
+	})
+	if errors.Is(err, git.ErrNothingToCommit) {
+		return nil, errors.Wrapf(err, "source branch %q has nothing to merge into target branch %q",
+			instance.Spec.SourceBranch, instance.TargetBranch())
+	}
+
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to merge branches")
+	}
+
+	return &gerritApi.GerritMergeRequestStatus{
+		ChangeID:  change.ChangeID,
+		ChangeURL: change.URL(),
+		Value:     change.Status,
 	}, nil
 }
 
@@ -415,15 +448,7 @@ func checkGitArguments(instance *gerritApi.GerritMergeRequest) error {
 		return err
 	}
 
-	if err := git.CheckTargetBranch(instance.TargetBranch()); err != nil {
-		return err
-	}
-
-	if instance.Spec.SourceBranch == "" {
-		return nil
-	}
-
-	return git.CheckMergeArguments(instance.Spec.AdditionalArguments)
+	return git.CheckTargetBranch(instance.TargetBranch())
 }
 
 func (r *Reconcile) commitFiles(ctx context.Context, instance *gerritApi.GerritMergeRequest, gitClient GitClient, changeID string) error {
@@ -508,36 +533,6 @@ func decodeFile(contents string) (MRConfigMapFile, error) {
 	err := decoder.Decode(&mrFile)
 
 	return mrFile, err
-}
-
-func mergeBranches(instance *gerritApi.GerritMergeRequest, gitClient GitClient, changeID string) error {
-	projectName := instance.Spec.ProjectName
-	gitUser := &git.User{Name: instance.Spec.AuthorName, Email: instance.Spec.AuthorEmail}
-
-	if err := gitClient.SetProjectUser(projectName, gitUser); err != nil {
-		return errors.Wrap(err, "unable to set project author")
-	}
-
-	mergeArguments := []string{
-		MergeArgNoFastForward,
-		MergeArgCommitMessage,
-		commitMessage(instance.CommitMessage(), changeID),
-	}
-	if len(instance.Spec.AdditionalArguments) > 0 {
-		mergeArguments = append(mergeArguments, instance.Spec.AdditionalArguments...)
-	}
-
-	sourceBranch := fmt.Sprintf("origin/%s", instance.Spec.SourceBranch)
-	if err := gitClient.Merge(projectName, sourceBranch, instance.TargetBranch(), mergeArguments...); err != nil {
-		if errors.Is(err, git.ErrNothingToCommit) {
-			return errors.Wrapf(err, "source branch %q has nothing to merge into target branch %q",
-				instance.Spec.SourceBranch, instance.TargetBranch())
-		}
-
-		return errors.Wrap(err, "unable to merge branches")
-	}
-
-	return nil
 }
 
 func commitMessage(commitMessage, changeID string) string {

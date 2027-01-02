@@ -3,7 +3,6 @@ package mergerequest
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -57,12 +56,11 @@ func (s *ControllerTestSuite) SetupTest() {
 			Namespace: s.rootGerrit.Namespace,
 		},
 		Spec: gerritApi.GerritMergeRequestSpec{
-			SourceBranch:        "rev123",
-			OwnerName:           s.rootGerrit.Name,
-			ProjectName:         "prjX",
-			AuthorEmail:         "john.doe@example.com",
-			AuthorName:          "John Doe",
-			AdditionalArguments: []string{"-q"},
+			SourceBranch: "rev123",
+			OwnerName:    s.rootGerrit.Name,
+			ProjectName:  "prjX",
+			AuthorEmail:  "john.doe@example.com",
+			AuthorName:   "John Doe",
 		},
 	}
 }
@@ -70,78 +68,6 @@ func (s *ControllerTestSuite) SetupTest() {
 func (s *ControllerTestSuite) TearDownTest() {
 	s.gitClient.AssertExpectations(s.T())
 	s.gerritClient.AssertExpectations(s.T())
-}
-
-func (s *ControllerTestSuite) TestReconcileSetAuthorFailure() {
-	fakeClient := fake.NewClientBuilder().WithStatusSubresource(&gerritApi.GerritMergeRequest{}).WithScheme(s.scheme).WithRuntimeObjects(s.rootGerrit, s.mergeRequest).Build()
-
-	s.gitClient.On("Clone", s.mergeRequest.Spec.ProjectName).Return("path", nil)
-	s.gitClient.On("RemoveClone", s.mergeRequest.Spec.ProjectName).Return(nil)
-	s.gitClient.On("GenerateChangeID").Return("change-id-1", nil)
-	s.gitClient.On("SetProjectUser", s.mergeRequest.Spec.ProjectName,
-		&git.User{Name: s.mergeRequest.Spec.AuthorName, Email: s.mergeRequest.Spec.AuthorEmail}).
-		Return(errors.New("set author fatal"))
-
-	rec := Reconcile{
-		k8sClient: fakeClient,
-		log:       s.logger,
-		getGitClient: func(*gerritApi.Gerrit) (GitClient, error) {
-			return s.gitClient, nil
-		},
-	}
-
-	_, err := rec.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{
-		Name:      s.mergeRequest.Name,
-		Namespace: s.mergeRequest.Namespace,
-	}})
-	assert.NoError(s.T(), err)
-
-	loggerSink, ok := s.logger.GetSink().(*commonmock.Logger)
-	assert.True(s.T(), ok)
-
-	assert.Error(s.T(), loggerSink.LastError())
-	assert.EqualError(s.T(), loggerSink.LastError(),
-		"unable to create change: unable to perform merge: unable to set project author: set author fatal")
-}
-
-func (s *ControllerTestSuite) TestReconcile() {
-	fakeClient := fake.NewClientBuilder().WithStatusSubresource(&gerritApi.GerritMergeRequest{}).WithScheme(s.scheme).WithRuntimeObjects(s.rootGerrit, s.mergeRequest).Build()
-	changeID := "change123"
-
-	s.gitClient.On("Clone", s.mergeRequest.Spec.ProjectName).Return("path", nil)
-	s.gitClient.On("RemoveClone", s.mergeRequest.Spec.ProjectName).Return(nil)
-	s.gitClient.On("GenerateChangeID").Return(changeID, nil)
-	s.gitClient.On("Merge", s.mergeRequest.Spec.ProjectName,
-		fmt.Sprintf("origin/%s", s.mergeRequest.Spec.SourceBranch),
-		s.mergeRequest.TargetBranch(), MergeArgNoFastForward, MergeArgCommitMessage, fmt.Sprintf("%s\n\nChange-Id: %s",
-			s.mergeRequest.CommitMessage(), changeID), "-q").
-		Return(nil)
-	s.gitClient.On("Push", s.mergeRequest.Spec.ProjectName, "origin", "HEAD:refs/for/master").
-		Return("http://gerrit.com/merge/1", nil)
-	s.gitClient.On("SetProjectUser", s.mergeRequest.Spec.ProjectName,
-		&git.User{Name: s.mergeRequest.Spec.AuthorName, Email: s.mergeRequest.Spec.AuthorEmail}).
-		Return(nil)
-
-	rec := Reconcile{
-		k8sClient: fakeClient,
-		log:       s.logger,
-		getGitClient: func(*gerritApi.Gerrit) (GitClient, error) {
-			return s.gitClient, nil
-		},
-	}
-
-	result, err := rec.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{
-		Name:      s.mergeRequest.Name,
-		Namespace: s.mergeRequest.Namespace,
-	}})
-	assert.NoError(s.T(), err)
-
-	loggerSink, ok := s.logger.GetSink().(*commonmock.Logger)
-	assert.True(s.T(), ok)
-
-	assert.NoError(s.T(), loggerSink.LastError())
-
-	assert.Equal(s.T(), result.RequeueAfter, time.Second*helper.DefaultRequeueTime)
 }
 
 func (s *ControllerTestSuite) TestReconcileDelete() {

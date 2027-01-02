@@ -82,6 +82,12 @@ func (f *requestFixture) useGitClient(gitClient GitClient) {
 	}
 }
 
+func (f *requestFixture) useGerritClient(gerrit GerritClient) {
+	f.rec.getGerritClient = func(context.Context, *gerritApi.GerritMergeRequest) (GerritClient, error) {
+		return gerrit, nil
+	}
+}
+
 func (f *requestFixture) reconcile(t *testing.T) reconcile.Result {
 	t.Helper()
 
@@ -120,6 +126,53 @@ func newMergeRequest() *gerritApi.GerritMergeRequest {
 	return &gerritApi.GerritMergeRequest{Spec: gerritApi.GerritMergeRequestSpec{ProjectName: testProject, SourceBranch: sourceBranch}}
 }
 
+func newFilesRequest() *gerritApi.GerritMergeRequest {
+	return &gerritApi.GerritMergeRequest{Spec: gerritApi.GerritMergeRequestSpec{ProjectName: testProject, ChangesConfigMap: changesConfigMap}}
+}
+
+func newChanges() *coreV1.ConfigMap {
+	return &coreV1.ConfigMap{
+		ObjectMeta: metaV1.ObjectMeta{Name: changesConfigMap, Namespace: testNamespace},
+		Data:       map[string]string{"add docs": `{"path": "docs.txt", "contents": "docs"}`},
+	}
+}
+
+func forEachRequest(t *testing.T, test func(t *testing.T, mergeRequest *gerritApi.GerritMergeRequest)) {
+	t.Helper()
+
+	t.Run("source branch", func(t *testing.T) { test(t, newMergeRequest()) })
+	t.Run("config map", func(t *testing.T) { test(t, newFilesRequest()) })
+}
+
+type changeFixture struct {
+	*requestFixture
+	project *projectFixture
+	server  *gerritServer
+}
+
+func newChangeFixture(t *testing.T, mergeRequest *gerritApi.GerritMergeRequest, funcs interceptor.Funcs) *changeFixture {
+	t.Helper()
+
+	f := &changeFixture{
+		requestFixture: newRequestFixture(t, mergeRequest, funcs, newGerrit(testGerrit), newGerrit("other"), newChanges()),
+		project:        newProjectFixture(t),
+		server:         newGerritServer(),
+	}
+	f.rec.gitWorkDir = f.project.workDir
+	f.useGitClient(f.project.gitClient)
+	f.useGerritClient(f.server)
+
+	return f
+}
+
+func (f *changeFixture) beforeWrite(hook func()) {
+	f.project.gitClient.beforePush, f.server.beforeMerge = hook, hook
+}
+
+func (f *changeFixture) writes() int {
+	return f.project.gitClient.pushes + len(f.server.merges)
+}
+
 func gerritNamed(name string) any {
 	return mock.MatchedBy(func(instance *gerritApi.Gerrit) bool { return instance.Name == name })
 }
@@ -144,58 +197,58 @@ func TestReconcile_UsesOneGerrit(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			project := newProjectFixture(t)
+			forEachRequest(t, func(t *testing.T, mergeRequest *gerritApi.GerritMergeRequest) {
+				mergeRequest.Spec.OwnerName = tt.ownerName
+				mergeRequest.OwnerReferences = tt.owners
 
-			mergeRequest := newMergeRequest()
-			mergeRequest.Spec.OwnerName = tt.ownerName
-			mergeRequest.OwnerReferences = tt.owners
+				project, server := newProjectFixture(t), newGerritServer()
+				f := newRequestFixture(t, mergeRequest, interceptor.Funcs{}, newGerrit(testGerrit), newGerrit("other"), newChanges())
+				f.rec.gitWorkDir = project.workDir
 
-			f := newRequestFixture(t, mergeRequest, interceptor.Funcs{}, newGerrit(testGerrit), newGerrit("other"))
-			f.rec.gitWorkDir = project.workDir
-			f.service.On("GetGitClient", gerritNamed(tt.want), project.workDir).Return(project.gitClient.Client, nil).Once()
-			f.service.On("GetRestClient", gerritNamed(tt.want)).Return(f.gerritClient, nil).Once()
-
-			assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
-
-			status := f.stored(t).Status
-			require.Equal(t, StatusNew, status.Value)
-			assert.NotNil(t, project.pushedCommit(t))
-
-			var owners []string
-
-			controllers := 0
-
-			for _, owner := range f.stored(t).OwnerReferences {
-				owners = append(owners, owner.Name)
-
-				if owner.Controller != nil && *owner.Controller {
-					controllers++
+				if mergeRequest.Spec.SourceBranch == "" {
+					f.service.On("GetGitClient", gerritNamed(tt.want), project.workDir).Return(project.gitClient.Client, nil).Once()
 				}
-			}
 
-			assert.Equal(t, tt.wantOwners, owners)
-			assert.LessOrEqual(t, controllers, 1, "the API server refuses two controllers")
+				f.service.On("GetRestClient", gerritNamed(tt.want)).Return(server, nil)
 
-			f.gerritClient.On("ChangeGet", status.ChangeID).Return(&gerritClient.Change{Status: StatusMerged}, nil).Once()
+				assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
+				require.Equal(t, StatusNew, f.stored(t).Status.Value)
 
-			assert.Zero(t, f.reconcile(t))
-			assert.Equal(t, StatusMerged, f.stored(t).Status.Value)
+				var owners []string
+
+				controllers := 0
+
+				for _, owner := range f.stored(t).OwnerReferences {
+					owners = append(owners, owner.Name)
+
+					if owner.Controller != nil && *owner.Controller {
+						controllers++
+					}
+				}
+
+				assert.Equal(t, tt.wantOwners, owners)
+				assert.LessOrEqual(t, controllers, 1, "the API server refuses two controllers")
+
+				server.changeStatus = StatusMerged
+
+				assert.Zero(t, f.reconcile(t))
+				assert.Equal(t, StatusMerged, f.stored(t).Status.Value)
+			})
 		})
 	}
 }
 
 func TestReconcile_OwnerNameIsCorrected(t *testing.T) {
-	project := newProjectFixture(t)
 	f := newRequestFixture(t, newMergeRequest(), interceptor.Funcs{}, newGerrit(testGerrit), newGerrit("other"))
 
-	f.service.On("GetGitClient", gerritNamed(testGerrit), mock.Anything).Return(nil, errServer).Once()
+	f.service.On("GetRestClient", gerritNamed(testGerrit)).Return(nil, errServer).Once()
 	f.reconcile(t)
 
 	stored := f.stored(t)
 	stored.Spec.OwnerName = "other"
 	require.NoError(t, f.k8sClient.Update(context.Background(), stored))
 
-	f.service.On("GetGitClient", gerritNamed("other"), mock.Anything).Return(project.gitClient.Client, nil).Once()
+	f.service.On("GetRestClient", gerritNamed("other")).Return(newGerritServer(), nil).Once()
 	f.reconcile(t)
 	assert.Equal(t, StatusNew, f.stored(t).Status.Value)
 }
@@ -207,12 +260,22 @@ func TestReconcile_NoGerrit(t *testing.T) {
 	assert.Contains(t, f.stored(t).Status.Value, "no root gerrits found")
 }
 
-func TestReconcile_GitClientError(t *testing.T) {
-	f := newRequestFixture(t, newMergeRequest(), interceptor.Funcs{}, newGerrit(testGerrit))
-	f.service.On("GetGitClient", mock.Anything, mock.Anything).Return(nil, errServer)
+func TestReconcile_ClientError(t *testing.T) {
+	forEachRequest(t, func(t *testing.T, mergeRequest *gerritApi.GerritMergeRequest) {
+		f := newRequestFixture(t, mergeRequest, interceptor.Funcs{}, newGerrit(testGerrit))
 
-	assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
-	assert.Contains(t, f.stored(t).Status.Value, errServer.Error())
+		if mergeRequest.Spec.SourceBranch == "" {
+			f.service.On("GetGitClient", mock.Anything, mock.Anything).Return(nil, errServer)
+		} else {
+			f.service.On("GetRestClient", mock.Anything).Return(nil, errServer)
+		}
+
+		assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
+
+		stored := f.stored(t)
+		assert.Contains(t, stored.Status.Value, errServer.Error())
+		assert.Empty(t, stored.Finalizers)
+	})
 }
 
 func TestReconcile_RequestCannotPass(t *testing.T) {
@@ -266,11 +329,6 @@ func TestReconcile_RequestCannotPass(t *testing.T) {
 			name: "no source branch and no config map",
 			want: []string{"is refused: sourceBranch and changesConfigMap are empty"},
 		},
-		{
-			name: "source branch is in the target branch",
-			spec: gerritApi.GerritMergeRequestSpec{SourceBranch: "master", TargetBranch: sourceBranch},
-			want: []string{`source branch "master" has nothing to merge into target branch "feature"`},
-		},
 	}
 
 	for _, tt := range tests {
@@ -309,68 +367,74 @@ func TestReconcile_KeepsChangeID(t *testing.T) {
 
 	tests := []struct {
 		name         string
-		prepare      func(t *testing.T, project *projectFixture, f *requestFixture)
+		onlyFiles    bool
+		prepare      func(t *testing.T, f *changeFixture)
 		failedWrites int
 		wantLog      error
 	}{
 		{
-			name: "the clone is not removed",
-			prepare: func(_ *testing.T, project *projectFixture, _ *requestFixture) {
-				project.gitClient.removeErr = removeErr
+			name:      "the clone is not removed",
+			onlyFiles: true,
+			prepare: func(_ *testing.T, f *changeFixture) {
+				f.project.gitClient.removeErr = removeErr
 			},
 			wantLog: removeErr,
 		},
 		{
-			name: "the resource changes during the push",
-			prepare: func(t *testing.T, project *projectFixture, f *requestFixture) {
-				project.gitClient.beforePush = func() {
+			name: "the resource changes during the write",
+			prepare: func(t *testing.T, f *changeFixture) {
+				f.beforeWrite(func() {
 					current := f.stored(t)
 					current.Labels = map[string]string{"team": "docs"}
 					require.NoError(t, f.k8sClient.Update(context.Background(), current))
-				}
+				})
 			},
 		},
 		{
 			name:         "the status is not stored at the first try",
-			prepare:      func(*testing.T, *projectFixture, *requestFixture) {},
+			prepare:      func(*testing.T, *changeFixture) {},
 			failedWrites: 2,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			project := newProjectFixture(t)
-			failedWrites := tt.failedWrites
-			f := newRequestFixture(t, newMergeRequest(), interceptor.Funcs{
-				SubResourcePatch: func(
-					ctx context.Context, cl client.Client, name string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption,
-				) error {
-					if failedWrites > 0 {
-						failedWrites--
+			forEachRequest(t, func(t *testing.T, mergeRequest *gerritApi.GerritMergeRequest) {
+				if tt.onlyFiles && mergeRequest.Spec.SourceBranch != "" {
+					t.Skip("a merge has no clone")
+				}
 
-						return errServer
-					}
+				failedWrites := tt.failedWrites
+				f := newChangeFixture(t, mergeRequest, interceptor.Funcs{
+					SubResourcePatch: func(
+						ctx context.Context, cl client.Client, name string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption,
+					) error {
+						if failedWrites > 0 {
+							failedWrites--
 
-					return cl.SubResource(name).Patch(ctx, obj, patch, opts...)
-				},
-			}, newGerrit(testGerrit))
-			f.useGitClient(project.gitClient)
-			tt.prepare(t, project, f)
+							return errServer
+						}
 
-			assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
+						return cl.SubResource(name).Patch(ctx, obj, patch, opts...)
+					},
+				})
+				tt.prepare(t, f)
 
-			status := f.stored(t).Status
-			assert.Equal(t, StatusNew, status.Value)
-			require.NotEmpty(t, status.ChangeID)
-			assert.Contains(t, project.pushedCommit(t).Message, "Change-Id: "+status.ChangeID)
-			assert.Equal(t, tt.wantLog, f.logger.LastError())
+				assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
 
-			f.service.On("GetRestClient", mock.Anything).Return(f.gerritClient, nil).Once()
-			f.gerritClient.On("ChangeGet", status.ChangeID).Return(&gerritClient.Change{Status: StatusNew}, nil).Once()
+				status := f.stored(t).Status
+				assert.Equal(t, StatusNew, status.Value)
+				require.NotEmpty(t, status.ChangeID)
+				assert.Equal(t, tt.wantLog, f.logger.LastError())
 
-			f.reconcile(t)
-			assert.Equal(t, 1, project.gitClient.pushes)
-			assert.Equal(t, status, f.stored(t).Status)
+				if mergeRequest.Spec.SourceBranch == "" {
+					assert.Contains(t, f.project.pushedCommit(t).Message, "Change-Id: "+status.ChangeID)
+				}
+
+				f.reconcile(t)
+				assert.Equal(t, 1, f.writes())
+				assert.Equal(t, status, f.stored(t).Status)
+			})
 		})
 	}
 }
@@ -389,25 +453,23 @@ func outdatedCache(cached **gerritApi.GerritMergeRequest) interceptor.Funcs {
 }
 
 func TestReconcile_OutdatedCache(t *testing.T) {
-	project := newProjectFixture(t)
+	forEachRequest(t, func(t *testing.T, mergeRequest *gerritApi.GerritMergeRequest) {
+		var cached, beforeWrite *gerritApi.GerritMergeRequest
 
-	var cached, beforePush *gerritApi.GerritMergeRequest
+		f := newChangeFixture(t, mergeRequest, outdatedCache(&cached))
+		f.beforeWrite(func() { beforeWrite = f.stored(t) })
 
-	f := newRequestFixture(t, newMergeRequest(), outdatedCache(&cached), newGerrit(testGerrit))
-	f.useGitClient(project.gitClient)
+		f.reconcile(t)
 
-	project.gitClient.beforePush = func() { beforePush = f.stored(t) }
+		changeID := f.stored(t).Status.ChangeID
+		require.NotEmpty(t, changeID)
 
-	f.reconcile(t)
+		cached = beforeWrite
 
-	changeID := f.stored(t).Status.ChangeID
-	require.NotEmpty(t, changeID)
-
-	cached = beforePush
-
-	assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
-	assert.Equal(t, 1, project.gitClient.pushes)
-	assert.Equal(t, changeID, f.stored(t).Status.ChangeID)
+		assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
+		assert.Equal(t, 1, f.writes())
+		assert.Equal(t, changeID, f.stored(t).Status.ChangeID)
+	})
 }
 
 func TestReconcile_OutdatedCacheAfterError(t *testing.T) {
@@ -418,9 +480,7 @@ func TestReconcile_OutdatedCacheAfterError(t *testing.T) {
 	var cached *gerritApi.GerritMergeRequest
 
 	f := newRequestFixture(t, mergeRequest, outdatedCache(&cached), newGerrit(testGerrit))
-	f.rec.getGerritClient = func(context.Context, *gerritApi.GerritMergeRequest) (GerritClient, error) {
-		return f.gerritClient, nil
-	}
+	f.useGerritClient(f.gerritClient)
 
 	beforeError := f.stored(t)
 
@@ -438,14 +498,14 @@ func TestReconcile_OutdatedCacheAfterError(t *testing.T) {
 func TestReconcile_GerritInDeletion(t *testing.T) {
 	tests := []struct {
 		name       string
-		arguments  []string
+		branch     string
 		changeID   string
 		owners     []metaV1.OwnerReference
 		finalizers []string
 	}{
 		{name: "no change"},
 		{name: "no change after a failed try", finalizers: []string{finalizerName}},
-		{name: "no change, the input is refused", arguments: []string{"--signoff"}},
+		{name: "no change, the input is refused", branch: "--detach"},
 		{name: "change", changeID: testChangeID, finalizers: []string{finalizerName}},
 		{name: "change, owner", changeID: testChangeID, owners: []metaV1.OwnerReference{gerritOwner(testGerrit)}, finalizers: []string{finalizerName}},
 		{name: "change, no finalizer", changeID: testChangeID},
@@ -454,7 +514,7 @@ func TestReconcile_GerritInDeletion(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mergeRequest := newMergeRequest()
-			mergeRequest.Spec.AdditionalArguments = tt.arguments
+			mergeRequest.Spec.TargetBranch = tt.branch
 			mergeRequest.OwnerReferences = tt.owners
 			mergeRequest.Finalizers = tt.finalizers
 			mergeRequest.Status.ChangeID = tt.changeID
@@ -519,17 +579,14 @@ func TestReconcile_FinalizerOfExistingChange(t *testing.T) {
 }
 
 func TestReconcile_PushAndRemoveCloneFail(t *testing.T) {
-	project := newProjectFixture(t)
-	project.gitClient.pushErr = errors.New("push is refused by the server")
-	project.gitClient.removeErr = errors.New("directory is not empty")
-
-	f := newRequestFixture(t, newMergeRequest(), interceptor.Funcs{}, newGerrit(testGerrit))
-	f.useGitClient(project.gitClient)
+	f := newChangeFixture(t, newFilesRequest(), interceptor.Funcs{})
+	f.project.gitClient.pushErr = errors.New("push is refused by the server")
+	f.project.gitClient.removeErr = errors.New("directory is not empty")
 
 	assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
-	assert.Contains(t, f.stored(t).Status.Value, project.gitClient.pushErr.Error())
+	assert.Contains(t, f.stored(t).Status.Value, f.project.gitClient.pushErr.Error())
 
-	project.gitClient.pushErr = nil
+	f.project.gitClient.pushErr = nil
 
 	f.reconcile(t)
 	assert.Equal(t, StatusNew, f.stored(t).Status.Value)
@@ -545,12 +602,6 @@ func TestReconcile_FailedRequestOwnerAndFinalizer(t *testing.T) {
 		wantOwners     []string
 		wantFinalizers []string
 	}{
-		{
-			name:       "additional argument is refused",
-			spec:       gerritApi.GerritMergeRequestSpec{ProjectName: testProject, SourceBranch: sourceBranch, AdditionalArguments: []string{"--signoff"}},
-			wantStatus: "additionalArguments is refused",
-			wantOwners: withOwner,
-		},
 		{
 			name:       "target branch is refused",
 			spec:       gerritApi.GerritMergeRequestSpec{ProjectName: testProject, SourceBranch: sourceBranch, TargetBranch: "--detach"},
@@ -585,14 +636,12 @@ func TestReconcile_FailedRequestOwnerAndFinalizer(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			project := newProjectFixture(t)
-			changes := &coreV1.ConfigMap{
-				ObjectMeta: metaV1.ObjectMeta{Name: changesConfigMap, Namespace: testNamespace},
-				Data:       map[string]string{"add docs": "not JSON"},
-			}
+			f := newChangeFixture(t, &gerritApi.GerritMergeRequest{Spec: tt.spec}, interceptor.Funcs{})
 
-			f := newRequestFixture(t, &gerritApi.GerritMergeRequest{Spec: tt.spec}, interceptor.Funcs{}, newGerrit(testGerrit), changes)
-			f.useGitClient(project.gitClient)
+			changes := newChanges()
+			changes.Data["add docs"] = "not JSON"
+			require.NoError(t, f.k8sClient.Update(context.Background(), changes))
+
 			f.reconcile(t)
 
 			stored := f.stored(t)
@@ -610,49 +659,49 @@ func TestReconcile_FailedRequestOwnerAndFinalizer(t *testing.T) {
 			stored.Spec.AuthorName, stored.Spec.AuthorEmail = "John Doe", "john@example.com"
 			require.NoError(t, f.k8sClient.Update(context.Background(), stored))
 
-			project.gitClient.beforeClone = func() { assert.Equal(t, withFinalizer, f.stored(t).Finalizers) }
+			f.beforeWrite(func() { assert.Equal(t, withFinalizer, f.stored(t).Finalizers) })
 
 			f.reconcile(t)
 			assert.Equal(t, StatusNew, f.stored(t).Status.Value)
-			assert.Equal(t, 1, project.gitClient.pushes)
+			assert.Equal(t, 1, f.writes())
 		})
 	}
 }
 
-func TestReconcile_FinalizerBeforeClone(t *testing.T) {
-	project := newProjectFixture(t)
+func TestReconcile_FinalizerBeforeFirstCall(t *testing.T) {
+	forEachRequest(t, func(t *testing.T, mergeRequest *gerritApi.GerritMergeRequest) {
+		var failUpdate bool
 
-	var failUpdate bool
+		f := newChangeFixture(t, mergeRequest, interceptor.Funcs{
+			Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if failUpdate && helper.ContainsString(obj.GetFinalizers(), finalizerName) {
+					return errServer
+				}
 
-	f := newRequestFixture(t, newMergeRequest(), interceptor.Funcs{
-		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			if failUpdate && helper.ContainsString(obj.GetFinalizers(), finalizerName) {
-				return errServer
-			}
+				return cl.Update(ctx, obj, opts...)
+			},
+		})
 
-			return cl.Update(ctx, obj, opts...)
-		},
-	}, newGerrit(testGerrit))
+		calls := 0
+		firstCall := func() {
+			calls++
 
-	clones := 0
-	project.gitClient.beforeClone = func() {
-		clones++
+			assert.Contains(t, f.stored(t).Finalizers, finalizerName)
+		}
+		f.project.gitClient.beforeClone, f.server.beforeMerge = firstCall, firstCall
 
-		assert.Contains(t, f.stored(t).Finalizers, finalizerName)
-	}
-	f.useGitClient(project.gitClient)
+		failUpdate = true
 
-	failUpdate = true
+		assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
+		assert.Contains(t, f.stored(t).Status.Value, errServer.Error())
+		assert.Zero(t, calls)
 
-	assert.Equal(t, defaultRequeue, f.reconcile(t).RequeueAfter)
-	assert.Contains(t, f.stored(t).Status.Value, errServer.Error())
-	assert.Zero(t, clones)
+		failUpdate = false
 
-	failUpdate = false
-
-	f.reconcile(t)
-	assert.Equal(t, 1, clones)
-	assert.Equal(t, StatusNew, f.stored(t).Status.Value)
+		f.reconcile(t)
+		assert.Equal(t, 1, calls)
+		assert.Equal(t, StatusNew, f.stored(t).Status.Value)
+	})
 }
 
 func TestReconcile_Delete(t *testing.T) {

@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	coreV1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 	"github.com/epam/edp-gerrit-operator/v2/controllers/helper"
@@ -53,8 +53,8 @@ func TestReconcile_ProjectNameIsRefused(t *testing.T) {
 			addOtherClone(t, project.workDir)
 
 			status, result := project.reconcileSpec(t, gerritApi.GerritMergeRequestSpec{
-				ProjectName:  tt.projectName,
-				SourceBranch: sourceBranch,
+				ProjectName:      tt.projectName,
+				ChangesConfigMap: changesConfigMap,
 			}, nil)
 
 			assert.Contains(t, status.Value, fmt.Sprintf("projectName is refused: %q", tt.projectName))
@@ -75,9 +75,9 @@ func TestReconcile_ProjectInFolder(t *testing.T) {
 	addOtherClone(t, project.workDir)
 
 	status, _ := project.reconcileSpec(t, gerritApi.GerritMergeRequestSpec{
-		ProjectName:  projectName,
-		SourceBranch: sourceBranch,
-	}, nil)
+		ProjectName:      projectName,
+		ChangesConfigMap: changesConfigMap,
+	}, map[string]string{"add": `{"path": "new.txt", "contents": "new"}`})
 
 	require.Equal(t, StatusNew, status.Value)
 
@@ -92,98 +92,20 @@ func TestReconcile_ProjectInFolder(t *testing.T) {
 	assert.Len(t, siblings, 1)
 }
 
-func TestReconcile_AdditionalArguments(t *testing.T) {
-	tests := [][]string{
-		{},
-		{"-q"},
-		{"--quiet"},
-		{"-v"},
-		{"--verbose"},
-		{"--no-ff"},
-		{"--allow-unrelated-histories"},
-		{"-s", "ort"},
-		{"-sours"},
-		{"--strategy", "resolve"},
-		{"--strategy=recursive"},
-		{"-X", "theirs"},
-		{"-Xours"},
-		{"--strategy-option", "find-renames=50%"},
-		{"--strategy-option=diff-algorithm=patience"},
-		{"-q", "-s", "subtree", "-X", "ignore-space-change", "-X", "renormalize"},
-	}
+func TestReconcile_TargetBranchIsRefused(t *testing.T) {
+	forEachRequest(t, func(t *testing.T, mergeRequest *gerritApi.GerritMergeRequest) {
+		mergeRequest.Spec.TargetBranch = "--detach"
 
-	for _, arguments := range tests {
-		t.Run(strings.Join(arguments, " "), func(t *testing.T) {
-			project := newProjectFixture(t)
+		f := newChangeFixture(t, mergeRequest, interceptor.Funcs{})
 
-			status, _ := project.reconcileSpec(t, gerritApi.GerritMergeRequestSpec{
-				ProjectName:         testProject,
-				SourceBranch:        sourceBranch,
-				AdditionalArguments: arguments,
-			}, nil)
+		assert.Equal(t, helper.MaxTimeOut, f.reconcile(t).RequeueAfter)
 
-			require.Equal(t, StatusNew, status.Value)
-
-			require.Len(t, project.gitClient.mergeOptions, 1)
-			assert.Equal(t, arguments, project.gitClient.mergeOptions[0][3:])
-
-			commit := project.pushedCommit(t)
-			require.NotNil(t, commit)
-			assert.Contains(t, commit.Message, "Change-Id: "+status.ChangeID)
-			assert.Len(t, commit.ParentHashes, 2)
-		})
-	}
-}
-
-func TestReconcile_MergeInputIsRefused(t *testing.T) {
-	tests := []struct {
-		name         string
-		targetBranch string
-		arguments    []string
-		want         string
-	}{
-		{
-			name:      "argument reads a file",
-			arguments: []string{"-q", "-F", "message.txt"},
-			want:      `additionalArguments is refused: "-F"`,
-		},
-		{
-			name:      "argument is not an option",
-			arguments: []string{"origin/feature"},
-			want:      `additionalArguments is refused: "origin/feature"`,
-		},
-		{
-			name:      "option is not permitted",
-			arguments: []string{"--signoff"},
-			want:      `additionalArguments is refused: "--signoff"`,
-		},
-		{
-			name:         "target branch is an option",
-			targetBranch: "--detach",
-			want:         `targetBranch is refused: "--detach"`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			project := newProjectFixture(t)
-
-			status, result := project.reconcileSpec(t, gerritApi.GerritMergeRequestSpec{
-				ProjectName:         testProject,
-				SourceBranch:        sourceBranch,
-				TargetBranch:        tt.targetBranch,
-				AdditionalArguments: tt.arguments,
-			}, nil)
-
-			assert.Contains(t, status.Value, tt.want)
-			assert.Empty(t, status.ChangeID)
-			assert.Equal(t, helper.MaxTimeOut, result.RequeueAfter)
-
-			assert.Empty(t, project.gitClient.mergeOptions)
-			assert.Nil(t, project.pushedCommit(t))
-			assert.NoDirExists(t, project.workDir)
-		})
-	}
+		status := f.stored(t).Status
+		assert.Contains(t, status.Value, `targetBranch is refused: "--detach"`)
+		assert.Empty(t, status.ChangeID)
+		assert.Zero(t, f.writes())
+		assert.NoDirExists(t, f.project.workDir)
+	})
 }
 
 func TestReconcile_ConfigMapChangesNothing(t *testing.T) {

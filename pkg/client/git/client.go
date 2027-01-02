@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -329,41 +328,6 @@ func (c *Client) RemoveClone(projectName string) error {
 	return nil
 }
 
-// Merge returns ErrNothingToCommit if targetBranch has all commits of sourceBranch.
-func (c *Client) Merge(projectName, sourceBranch, targetBranch string, options ...string) error {
-	projectDir := c.projectPath(projectName)
-
-	// With "--", Git does not take the branch name for a file name.
-	cmd := exec.Command("git", "checkout", targetBranch, "--")
-	cmd.Dir = projectDir
-
-	bts, err := cmd.CombinedOutput()
-	if err != nil {
-		return errors.Wrap(err, string(bts))
-	}
-
-	cmd = exec.Command("git", "merge-base", "--is-ancestor", sourceBranch, "HEAD")
-	cmd.Dir = projectDir
-
-	// Each error, also an unknown branch, is left to the merge.
-	if cmd.Run() == nil {
-		return ErrNothingToCommit
-	}
-
-	mergeOpts := []string{"merge", sourceBranch}
-	mergeOpts = append(mergeOpts, options...)
-
-	cmd = exec.Command("git", mergeOpts...)
-	cmd.Dir = projectDir
-
-	bts, err = cmd.CombinedOutput()
-	if err != nil {
-		return errors.Wrap(err, string(bts))
-	}
-
-	return nil
-}
-
 func (c *Client) Commit(projectName, message string, files []string, user *User) error {
 	projectPath := c.projectPath(projectName)
 
@@ -392,29 +356,6 @@ func (c *Client) Commit(projectName, message string, files []string, user *User)
 
 	if err != nil {
 		return errors.Wrap(err, "unable to perform git commit")
-	}
-
-	return nil
-}
-
-func (c *Client) SetProjectUser(projectName string, user *User) error {
-	r, err := git.PlainOpen(c.projectPath(projectName))
-	if err != nil {
-		return errors.Wrap(err, "unable to open repository")
-	}
-
-	repoConf, err := r.Config()
-	if err != nil {
-		return errors.Wrap(err, "unable to get repo config")
-	}
-
-	repoConf.User = struct {
-		Name  string
-		Email string
-	}{Name: user.Name, Email: user.Email}
-
-	if err := r.SetConfig(repoConf); err != nil {
-		return errors.Wrap(err, "unable to set project user")
 	}
 
 	return nil

@@ -133,31 +133,6 @@ func (_m *GitClient) GenerateChangeID() (string, error) {
 	return r0, r1
 }
 
-// Merge provides a mock function with given fields: projectName, sourceBranch, targetBranch, options
-func (_m *GitClient) Merge(projectName string, sourceBranch string, targetBranch string, options ...string) error {
-	_va := make([]interface{}, len(options))
-	for _i := range options {
-		_va[_i] = options[_i]
-	}
-	var _ca []interface{}
-	_ca = append(_ca, projectName, sourceBranch, targetBranch)
-	_ca = append(_ca, _va...)
-	ret := _m.Called(_ca...)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Merge")
-	}
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(string, string, string, ...string) error); ok {
-		r0 = rf(projectName, sourceBranch, targetBranch, options...)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
-}
-
 // Push provides a mock function with given fields: projectName, remote, refSpecs
 func (_m *GitClient) Push(projectName string, remote string, refSpecs ...string) (string, error) {
 	_va := make([]interface{}, len(refSpecs))
@@ -250,24 +225,6 @@ func (_m *GitClient) SetFileContents(projectName string, filePath string, conten
 	var r0 error
 	if rf, ok := ret.Get(0).(func(string, string, string) error); ok {
 		r0 = rf(projectName, filePath, contents)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
-}
-
-// SetProjectUser provides a mock function with given fields: projectName, user
-func (_m *GitClient) SetProjectUser(projectName string, user *git.User) error {
-	ret := _m.Called(projectName, user)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SetProjectUser")
-	}
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(string, *git.User) error); ok {
-		r0 = rf(projectName, user)
 	} else {
 		r0 = ret.Error(0)
 	}

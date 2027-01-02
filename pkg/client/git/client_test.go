@@ -24,23 +24,6 @@ func TestClient_Clone_Failure(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestClient_SetProjectUser(t *testing.T) {
-	tmpDir := createFakeProject("test-user-repo", t)
-
-	cl := New("base", tmpDir, "admin", "admin")
-	err := cl.SetProjectUser("test-user-repo", &User{Name: "foo", Email: "bar"})
-	assert.NoError(t, err)
-}
-
-func TestClient_SetProjectUserFailure(t *testing.T) {
-	tmpDir := createFakeProject("test-user-repo", t)
-
-	cl := New("base", tmpDir, "admin", "admin")
-	err := cl.SetProjectUser("test-user-repo1", &User{Name: "foo", Email: "bar"})
-	assert.Error(t, err)
-	assert.EqualError(t, err, "unable to open repository: repository does not exist")
-}
-
 func createFakeProject(name string, t *testing.T) string {
 	tmpDir := t.TempDir()
 	cloneRepo := path.Join(tmpDir, name)
@@ -173,31 +156,6 @@ func TestClient_CloneAndPush_BaseURL(t *testing.T) {
 			assert.Equal(t, head.Hash(), pushed.Hash())
 		})
 	}
-}
-
-func TestClient_Merge(t *testing.T) {
-	projectName := "test-merge"
-
-	tmpDir := createFakeProject(projectName, t)
-
-	cmd := exec.Command("git", "branch", "demo")
-	cmd.Dir = path.Join(tmpDir, projectName)
-	err := cmd.Run()
-	assert.NoError(t, err)
-
-	cl := New(tmpDir, tmpDir, "admin", "admin")
-	err = cl.Merge(projectName, "demo", "master")
-	assert.ErrorIs(t, err, ErrNothingToCommit)
-
-	require.NoError(t, cl.SetFileContents(projectName, "new.txt", "new"))
-	require.NoError(t, cl.Commit(projectName, "add file", []string{"new.txt"}, &User{Name: "John Doe", Email: "john@example.com"}))
-	require.NoError(t, cl.Merge(projectName, "master", "demo"))
-}
-
-func TestClient_Merge_Failure(t *testing.T) {
-	cl := New(t.TempDir(), t.TempDir(), "admin", "admin")
-	err := cl.Merge("test", "demo", "master")
-	assert.Error(t, err)
 }
 
 func TestClient_GerritBaseURL(t *testing.T) {

@@ -35,7 +35,8 @@ type GerritMergeRequestSpec struct {
 	// TargetBranch is the name of the branch to which the changes should be merged.
 	// If changesConfigMap is set and sourceBranch is empty, the targetBranch can be only the default branch (HEAD) of
 	// the project. Another branch is refused with an error in the status.
-	// Refused with an error in the status: a name that is not a valid branch name, a name with the character %.
+	// Refused with an error in the status: a name that is not a valid branch name, a name with the character %,
+	// a reference outside refs/heads/.
 	// +optional
 	// +kubebuilder:default=master
 	// +kubebuilder:example:=master
@@ -45,12 +46,14 @@ type GerritMergeRequestSpec struct {
 	// If empty, changesConfigMap should be set. A request with neither of them is refused with an error in the status.
 	// A source branch that is already in the target branch gives an error in the status, and no change is created.
 	// After new commits in the source branch, the operator tries again within one hour.
+	// A source branch that has no common commit with the target branch is merged too.
 	// +optional
 	// +kubebuilder:example:=new-feature
 	SourceBranch string `json:"sourceBranch,omitempty"`
 
 	// CommitMessage is the commit message for the merge request.
 	// If empty, the operator will generate the commit message.
+	// With sourceBranch, Gerrit removes the lines that start with #.
 	// +optional
 	// +kubebuilder:example:=`merge new-feature to master`
 	CommitMessage string `json:"commitMessage,omitempty"`
@@ -74,22 +77,6 @@ type GerritMergeRequestSpec struct {
 	// +optional
 	// +kubebuilder:example:=`config-map-new-feature`
 	ChangesConfigMap string `json:"changesConfigMap,omitempty"`
-
-	// AdditionalArguments contains additional command line options of the git merge command.
-	// They are used only with sourceBranch. Permitted options:
-	// -q, --quiet, -v, --verbose, --no-ff, --allow-unrelated-histories;
-	// -s or --strategy with one of the values ort, recursive, resolve, ours, subtree;
-	// -X or --strategy-option with one of the values ours, theirs, subtree, patience, histogram,
-	// diff-algorithm=(histogram|minimal|myers|patience), ignore-space-change, ignore-all-space, ignore-space-at-eol,
-	// ignore-cr-at-eol, renormalize, no-renormalize, no-renames, find-renames, find-renames=N, rename-threshold=N.
-	// The strategy resolve has no strategy options.
-	// A value is the next argument, or a part of the same argument: -s ours, -sours, --strategy=ours.
-	// Each other argument is refused with an error in the status, and no merge is made. This includes abbreviated
-	// options, combined short options, arguments that are not options, options that read a file, start an editor or
-	// sign, and options that can end without a merge commit: --ff, --ff-only, --squash, --no-commit.
-	// +nullable
-	// +optional
-	AdditionalArguments []string `json:"additionalArguments,omitempty"`
 }
 
 // GerritMergeRequestStatus defines the observed state of GerritMergeRequest.
