@@ -138,6 +138,10 @@ func (r *Reconcile) tryToReconcile(ctx context.Context, instance *gerritApi.Gerr
 		return errors.Wrap(err, "unable to get instance owner")
 	}
 
+	if err := helper.CheckGerritNotInDeletion(gerritInstance); err != nil {
+		return err
+	}
+
 	cl, err := r.service.GetRestClient(gerritInstance)
 	if err != nil {
 		return errors.Wrap(err, "unable to get rest client")
