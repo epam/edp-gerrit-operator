@@ -3,7 +3,6 @@ package git
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"strings"
 	"testing"
@@ -113,130 +112,17 @@ func TestClient_RemoveClone(t *testing.T) {
 	require.Error(t, New("", path.Join(root, "absent"), "", "").RemoveClone("team"))
 }
 
-func TestCheckMergeArguments_Permitted(t *testing.T) {
-	tests := [][]string{nil}
-
-	for _, flag := range []string{"-q", "--quiet", "-v", "--verbose", "--no-ff", "--allow-unrelated-histories"} {
-		tests = append(tests, []string{flag})
-	}
-
-	for _, strategy := range []string{"ort", "recursive", "resolve", "ours", "subtree"} {
-		tests = append(tests, valueForms("-s", "--strategy", strategy)...)
-	}
-
-	for _, option := range []string{
-		"ours", "theirs", "subtree", "patience", "histogram",
-		"diff-algorithm=histogram", "diff-algorithm=minimal", "diff-algorithm=myers", "diff-algorithm=patience",
-		"ignore-space-change", "ignore-all-space", "ignore-space-at-eol", "ignore-cr-at-eol",
-		"renormalize", "no-renormalize",
-		"no-renames", "find-renames", "find-renames=50", "find-renames=100%", "rename-threshold=50",
-	} {
-		tests = append(tests, valueForms("-X", "--strategy-option", option)...)
-	}
-
-	for _, arguments := range tests {
-		t.Run(strings.Join(arguments, " "), func(t *testing.T) {
-			require.NoError(t, CheckMergeArguments(arguments))
-			require.NoError(t, CheckMergeArguments(append([]string{"-q"}, append(arguments, "-v")...)))
-		})
-	}
-}
-
-func valueForms(shortName, longName, value string) [][]string {
-	return [][]string{{shortName, value}, {shortName + value}, {longName, value}, {longName + "=" + value}}
-}
-
-func TestCheckMergeArguments_Refused(t *testing.T) {
-	tests := []struct {
-		arguments []string
-		want      string
-	}{
-		{arguments: []string{"-F", "file"}, want: "-F"},
-		{arguments: []string{"-Ffile"}, want: "-Ffile"},
-		{arguments: []string{"--file", "file"}, want: "--file"},
-		{arguments: []string{"--file=file"}, want: "--file=file"},
-		{arguments: []string{"--fil=file"}, want: "--fil=file"},
-		{arguments: []string{"-qFfile"}, want: "-qFfile"},
-		{arguments: []string{"-qv"}, want: "-qv"},
-
-		{arguments: []string{"-e"}, want: "-e"},
-		{arguments: []string{"--edit"}, want: "--edit"},
-		{arguments: []string{"-S"}, want: "-S"},
-		{arguments: []string{"-Skey"}, want: "-Skey"},
-		{arguments: []string{"--gpg-sign=key"}, want: "--gpg-sign=key"},
-		{arguments: []string{"--signoff"}, want: "--signoff"},
-		{arguments: []string{"-m", "message"}, want: "-m"},
-
-		{arguments: []string{"--ff"}, want: "--ff"},
-		{arguments: []string{"--ff-only"}, want: "--ff-only"},
-		{arguments: []string{"--squash"}, want: "--squash"},
-		{arguments: []string{"--no-commit"}, want: "--no-commit"},
-		{arguments: []string{"--abort"}, want: "--abort"},
-
-		{arguments: []string{"--strategy-opt=ours"}, want: "--strategy-opt=ours"},
-		{arguments: []string{"--quie"}, want: "--quie"},
-		{arguments: []string{"--QUIET"}, want: "--QUIET"},
-		{arguments: []string{"--quiet=1"}, want: "--quiet=1"},
-		{arguments: []string{"-q "}, want: "-q "},
-		{arguments: []string{"-q -v"}, want: "-q -v"},
-
-		{arguments: []string{"-s"}, want: "-s"},
-		{arguments: []string{"-q", "--strategy-option"}, want: "--strategy-option"},
-		{arguments: []string{"--strategy="}, want: "--strategy="},
-		{arguments: []string{"-s=ours"}, want: "-s=ours"},
-		{arguments: []string{"-s", "octopus"}, want: "-s octopus"},
-		{arguments: []string{"-s", "other"}, want: "-s other"},
-		{arguments: []string{"-s", "ours\n"}, want: "-s ours\n"},
-		{arguments: []string{"-s", "-F"}, want: "-s -F"},
-		{arguments: []string{"-X", "subtree=dir"}, want: "-X subtree=dir"},
-		{arguments: []string{"-X", "find-renames=x"}, want: "-X find-renames=x"},
-		{arguments: []string{"--strategy-option=index-output=file"}, want: "--strategy-option=index-output=file"},
-
-		{arguments: []string{""}, want: ""},
-		{arguments: []string{"-"}, want: "-"},
-		{arguments: []string{"--"}, want: "--"},
-		{arguments: []string{"-q", "--", "origin/demo"}, want: "--"},
-		{arguments: []string{"origin/demo"}, want: "origin/demo"},
-		{arguments: []string{"-s", "ours", "ours"}, want: "ours"},
-	}
-
-	for _, tt := range tests {
-		t.Run(strings.Join(tt.arguments, " "), func(t *testing.T) {
-			err := CheckMergeArguments(tt.arguments)
-			require.ErrorIs(t, err, ErrRefused)
-			assert.ErrorContains(t, err, fmt.Sprintf("additionalArguments is refused: %q", tt.want))
-		})
-	}
-}
-
 func TestCheckTargetBranch(t *testing.T) {
 	for _, name := range []string{"master", "release/1.0", "feature-1", "refs/heads/master", "#1"} {
 		require.NoError(t, CheckTargetBranch(name), name)
 	}
 
-	for _, name := range []string{"", "HEAD", "-f", "--detach", "--orphan=new", "a b", "a..b", "a:b", "master~1", "master%topic=demo"} {
+	for _, name := range []string{"", "HEAD", "-f", "--detach", "--orphan=new", "a b", "a..b", "a:b", "master~1", "master%topic=demo",
+		"refs/meta/config", "refs/for/master", "refs/changes/01/1/1", "refs/headsmaster"} {
 		err := CheckTargetBranch(name)
 		require.ErrorIs(t, err, ErrRefused, name)
 		assert.ErrorContains(t, err, fmt.Sprintf("targetBranch is refused: %q", name))
 	}
-}
-
-func TestClient_Merge_TargetBranch(t *testing.T) {
-	isolateGit(t)
-
-	root := t.TempDir()
-	originDir := path.Join(root, "origin/demo")
-	newOrigin(t, originDir)
-
-	bts, err := exec.Command("git", "-C", originDir, "branch", "release").CombinedOutput()
-	require.NoError(t, err, string(bts))
-
-	cl := New("file://"+path.Join(root, "origin"), path.Join(root, "work"), "", "")
-	_, err = cl.Clone("demo")
-	require.NoError(t, err)
-
-	require.ErrorIs(t, cl.Merge("demo", "origin/master", "release"), ErrNothingToCommit)
-	require.ErrorContains(t, cl.Merge("demo", "origin/master", "file.txt"), "invalid reference: file.txt")
 }
 
 func TestClient_Commit_NothingToCommit(t *testing.T) {

@@ -184,6 +184,36 @@ func (_m *ClientInterface) CreateGroup(name string, description string, visibleT
 	return r0, r1
 }
 
+// CreateMergeChange provides a mock function with given fields: merge
+func (_m *ClientInterface) CreateMergeChange(merge gerrit.MergeChange) (*gerrit.Change, error) {
+	ret := _m.Called(merge)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreateMergeChange")
+	}
+
+	var r0 *gerrit.Change
+	var r1 error
+	if rf, ok := ret.Get(0).(func(gerrit.MergeChange) (*gerrit.Change, error)); ok {
+		return rf(merge)
+	}
+	if rf, ok := ret.Get(0).(func(gerrit.MergeChange) *gerrit.Change); ok {
+		r0 = rf(merge)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*gerrit.Change)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(gerrit.MergeChange) error); ok {
+		r1 = rf(merge)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // CreateProject provides a mock function with given fields: prj
 func (_m *ClientInterface) CreateProject(prj *gerrit.Project) error {
 	ret := _m.Called(prj)

@@ -110,7 +110,6 @@ annotations:
         authorName: John Doe
         authorEmail: john.doe@example.com
         changesConfigMap: demo-changes
-        additionalArguments: null
     - apiVersion: v2.edp.epam.com/v1
       kind: GerritProjectAccess
       metadata:

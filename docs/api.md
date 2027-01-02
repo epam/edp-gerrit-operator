@@ -400,24 +400,6 @@ the root of the projects, a name with one of the characters % ? #.<br/>
         </td>
         <td>true</td>
       </tr><tr>
-        <td><b>additionalArguments</b></td>
-        <td>[]string</td>
-        <td>
-          AdditionalArguments contains additional command line options of the git merge command.
-They are used only with sourceBranch. Permitted options:
--q, --quiet, -v, --verbose, --no-ff, --allow-unrelated-histories;
--s or --strategy with one of the values ort, recursive, resolve, ours, subtree;
--X or --strategy-option with one of the values ours, theirs, subtree, patience, histogram,
-diff-algorithm=(histogram|minimal|myers|patience), ignore-space-change, ignore-all-space, ignore-space-at-eol,
-ignore-cr-at-eol, renormalize, no-renormalize, no-renames, find-renames, find-renames=N, rename-threshold=N.
-The strategy resolve has no strategy options.
-A value is the next argument, or a part of the same argument: -s ours, -sours, --strategy=ours.
-Each other argument is refused with an error in the status, and no merge is made. This includes abbreviated
-options, combined short options, arguments that are not options, options that read a file, start an editor or
-sign, and options that can end without a merge commit: --ff, --ff-only, --squash, --no-commit.<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
         <td><b>changesConfigMap</b></td>
         <td>string</td>
         <td>
@@ -444,7 +426,8 @@ If empty, sourceBranch should be set.<br/>
         <td>string</td>
         <td>
           CommitMessage is the commit message for the merge request.
-If empty, the operator will generate the commit message.<br/>
+If empty, the operator will generate the commit message.
+With sourceBranch, Gerrit removes the lines that start with #.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -462,7 +445,8 @@ If empty, the operator will get first Gerrit CR from the namespace.<br/>
           SourceBranch is the name of the branch from which the changes should be merged.
 If empty, changesConfigMap should be set. A request with neither of them is refused with an error in the status.
 A source branch that is already in the target branch gives an error in the status, and no change is created.
-After new commits in the source branch, the operator tries again within one hour.<br/>
+After new commits in the source branch, the operator tries again within one hour.
+A source branch that has no common commit with the target branch is merged too.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -472,7 +456,8 @@ After new commits in the source branch, the operator tries again within one hour
           TargetBranch is the name of the branch to which the changes should be merged.
 If changesConfigMap is set and sourceBranch is empty, the targetBranch can be only the default branch (HEAD) of
 the project. Another branch is refused with an error in the status.
-Refused with an error in the status: a name that is not a valid branch name, a name with the character %.<br/>
+Refused with an error in the status: a name that is not a valid branch name, a name with the character %,
+a reference outside refs/heads/.<br/>
           <br/>
             <i>Default</i>: master<br/>
         </td>

@@ -33,7 +33,6 @@ const (
 	outsideFileName = "outside.txt"
 	submodulePath   = "module"
 	sourceBranch    = "feature"
-	sourceFile      = "feature.txt"
 
 	changesConfigMap = "changes"
 
@@ -43,13 +42,12 @@ const (
 
 type localGitClient struct {
 	*git.Client
-	fileChanges  int
-	mergeOptions [][]string
-	pushes       int
-	beforeClone  func()
-	beforePush   func()
-	pushErr      error
-	removeErr    error
+	fileChanges int
+	pushes      int
+	beforeClone func()
+	beforePush  func()
+	pushErr     error
+	removeErr   error
 }
 
 func (c *localGitClient) Clone(projectName string) (string, error) {
@@ -80,12 +78,6 @@ func (c *localGitClient) RemoveClone(projectName string) error {
 	}
 
 	return c.Client.RemoveClone(projectName)
-}
-
-func (c *localGitClient) Merge(projectName, sourceBranch, targetBranch string, options ...string) error {
-	c.mergeOptions = append(c.mergeOptions, options)
-
-	return c.Client.Merge(projectName, sourceBranch, targetBranch, options...)
 }
 
 func (c *localGitClient) SetFileContents(projectName, filePath, contents string) error {
@@ -160,23 +152,13 @@ func newNamedProjectFixture(t *testing.T, projectName string) *projectFixture {
 	submodule.Hash = plumbing.NewHash("1111111111111111111111111111111111111111")
 	require.NoError(t, origin.Storer.SetIndex(idx))
 
-	commitOptions := &gogit.CommitOptions{Author: &object.Signature{Name: "John Doe", Email: "john@example.com"}}
-
-	initCommit, err := tree.Commit("init commit", commitOptions)
-	require.NoError(t, err)
-
-	require.NoError(t, os.WriteFile(filepath.Join(originDir, sourceFile), []byte("feature"), 0o600))
-
-	_, err = tree.Add(sourceFile)
-	require.NoError(t, err)
-
-	sourceCommit, err := tree.Commit("add feature", commitOptions)
+	initCommit, err := tree.Commit("init commit", &gogit.CommitOptions{
+		Author: &object.Signature{Name: "John Doe", Email: "john@example.com"},
+	})
 	require.NoError(t, err)
 
 	require.NoError(t, origin.Storer.SetReference(
-		plumbing.NewHashReference(plumbing.NewBranchReferenceName(sourceBranch), sourceCommit)))
-	require.NoError(t, origin.Storer.SetReference(
-		plumbing.NewHashReference(plumbing.NewBranchReferenceName("master"), initCommit)))
+		plumbing.NewHashReference(plumbing.NewBranchReferenceName(sourceBranch), initCommit)))
 
 	return &projectFixture{
 		origin:     origin,
