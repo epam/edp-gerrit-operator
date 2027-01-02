@@ -57,6 +57,10 @@ podSecurityContext:
 # Ref: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
 securityContext:
   allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 gerrit:
   # --  Flag to enable/disable Gerrit deploy. With `false` the operator makes no Gerrit account `admin`: only the Gerrit pod of this chart makes it. Another Gerrit must have this account, with the password of the Secret `<name>-admin-password`. Before you delete the namespace or the release, delete the Gerrit resource: see [Uninstallation](https://github.com/epam/edp-gerrit-operator#uninstallation)

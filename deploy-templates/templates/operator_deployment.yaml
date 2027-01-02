@@ -31,7 +31,7 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: "{{ .Values.imagePullPolicy }}"
           command:
-            - {{ .Values.name }}
+            - /manager
           {{- if .Values.securityContext }}
           securityContext: {{ toYaml .Values.securityContext | nindent 12 }}
           {{- end }}
@@ -54,8 +54,14 @@ spec:
             - name: DEPLOYMENT_TYPE
               value: "{{ .Values.global.openshift.deploymentType }}"
 {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
 {{ toYaml .Values.resources | indent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
