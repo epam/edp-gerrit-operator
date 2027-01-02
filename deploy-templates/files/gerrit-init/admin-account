@@ -1,0 +1,60 @@
+# Creates the first Gerrit account. Runs as the Gerrit user before the server starts.
+# All refs change in one transaction. An existing account does not change.
+set -eu
+export GIT_DIR="${GERRIT_SITE}/git/All-Users.git"
+export GIT_AUTHOR_NAME="Gerrit chart" GIT_AUTHOR_EMAIL="gerrit@example.com"
+export GIT_COMMITTER_NAME="Gerrit chart" GIT_COMMITTER_EMAIL="gerrit@example.com"
+# SHA-1 of "username:admin".
+external_id=b54915000d281bb92f990131b8356c67fa065353
+
+if git rev-parse -q --verify refs/meta/external-ids >/dev/null; then
+  if git ls-tree -r --name-only refs/meta/external-ids | tr -d / | grep -qx "${external_id}"; then
+    echo "admin-account: the account exists, no change"
+    exit 0
+  fi
+  # The number 1000000 can belong to another user.
+  if [ -n "$(git ls-tree refs/meta/external-ids)" ]; then
+    echo "admin-account: Gerrit has other accounts, the account admin is not made" >&2
+    exit 0
+  fi
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+export GIT_INDEX_FILE="${work}/index"
+
+# Arguments: ref, message, then pairs of file name and content. Prints the commit that adds the files to the ref.
+commit() {
+  ref="$1" message="$2"
+  shift 2
+  parent="$(git rev-parse -q --verify "${ref}" || true)"
+  rm -f "${GIT_INDEX_FILE}"
+  [ -z "${parent}" ] || git read-tree "${parent}"
+  while [ $# -gt 0 ]; do
+    git update-index --add --cacheinfo "100644,$(printf '%s\n' "$2" | git hash-object -w --stdin),$1"
+    shift 2
+  done
+  git commit-tree "$(git write-tree)" ${parent:+-p "${parent}"} -m "${message}"
+}
+
+group="$(git grep -h -A1 'name = Administrators' refs/meta/group-names | awk '$1 == "uuid" {print $3}')"
+[ -n "${group}" ] || group="$(git grep -h -B1 'name = Administrators' refs/meta/group-names | awk '$1 == "uuid" {print $3}')"
+group_ref="$(git for-each-ref --format='%(refname)' "refs/groups/*/${group}")"
+[ -n "${group_ref}" ] || { echo "admin-account: no ref of the group Administrators" >&2; exit 1; }
+
+members="$(commit "${group_ref}" "Add the admin account to Administrators" members 1000000)"
+account="$(commit refs/users/00/1000000 "Create the admin account" \
+  account.config "$(printf '[account]\n\tfullName = admin\n\tpreferredEmail = admin@example.com')")"
+external="$(commit refs/meta/external-ids "Add the external ID of the admin account" \
+  "${external_id}" "$(printf '[externalId "username:admin"]\n\taccountId = 1000000\n\temail = admin@example.com\n\tpassword = bcrypt:4:Tx3ksWeawlYm0uIh/HXw6w==:FWA2CWWI92yKHXKLMCy91Nfvk9leasFq')")"
+sequence="$(printf 1000001 | git hash-object -w --stdin)"
+
+git update-ref --stdin <<END
+start
+update ${group_ref} ${members}
+update refs/users/00/1000000 ${account}
+update refs/sequences/accounts ${sequence}
+update refs/meta/external-ids ${external}
+commit
+END
+echo "admin-account: account 1000000 created"

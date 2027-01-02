@@ -1,6 +1,8 @@
 package gerrit
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
+	"github.com/epam/edp-gerrit-operator/v2/pkg/service/platform"
 )
 
 const (
@@ -27,13 +30,44 @@ global:read-only-id	ReadOnly
 )
 
 type allProjectsPod struct {
+	platform.PlatformService
 	localPod
+}
+
+// ExecInPod runs the command on the local host, with the pod paths below the root of the pod.
+func (p allProjectsPod) ExecInPod(_, _ string, command []string) (stdout, stderr io.Reader, err error) {
+	paths := strings.NewReplacer("/var/gerrit/", p.root+"/var/gerrit/", "/tmp/", p.root+"/tmp/")
+
+	args := make([]string, 0, len(command))
+	for _, arg := range command {
+		args = append(args, paths.Replace(arg))
+	}
+
+	out, err := p.command(args[0], args[1:]...).CombinedOutput()
+
+	return bytes.NewReader(out), bytes.NewReader(nil), err
+}
+
+// failingPod fails at the call with the number failAt, counted from 1.
+type failingPod struct {
+	platform.PlatformService
+	failAt int
+	calls  int
+}
+
+func (p *failingPod) ExecInPod(_, _ string, _ []string) (stdout, stderr io.Reader, err error) {
+	p.calls++
+	if p.calls == p.failAt {
+		return nil, nil, assert.AnError
+	}
+
+	return nil, nil, nil
 }
 
 func newAllProjectsPod(t *testing.T, groups string) allProjectsPod {
 	t.Helper()
 
-	pod := allProjectsPod{localPod{root: t.TempDir()}}
+	pod := allProjectsPod{localPod: localPod{root: t.TempDir()}}
 	script := `
 set -e
 git config --global user.name test

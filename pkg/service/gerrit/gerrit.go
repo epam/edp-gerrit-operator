@@ -3,12 +3,10 @@ package gerrit
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/dchest/uniuri"
 	"github.com/pkg/errors"
@@ -170,14 +168,9 @@ func (s ComponentService) Configure(ctx context.Context, instance *gerritApi.Ger
 		return fmt.Errorf("failed to check credentials in Gerrit: status %d", status)
 	}
 
-	err = s.correctSiteOwner(instance.Namespace, podName)
-	if err != nil {
-		return fmt.Errorf("failed to correct the owner of the Gerrit site: %w", err)
-	}
-
 	newGerrit := status == http.StatusUnauthorized
 	if newGerrit {
-		err = s.bootstrapAdminPassword(instance, gerritApiUrl, gerritAdminPassword, gerritScriptsPath, podName)
+		err = s.bootstrapAdminPassword(instance, gerritApiUrl, gerritAdminPassword)
 		if err != nil {
 			return fmt.Errorf("failed to set Gerrit admin password for %s/%s: %w",
 				instance.Namespace, instance.Name, err)
@@ -440,67 +433,16 @@ func (s ComponentService) getGerritPodName(instance *gerritApi.Gerrit) (string, 
 }
 
 // bootstrapAdminPassword replaces the initial admin password with adminPassword.
-// It creates the admin account first if Gerrit refuses the initial password.
-func (s ComponentService) bootstrapAdminPassword(
-	instance *gerritApi.Gerrit,
-	gerritApiUrl, adminPassword, gerritScriptsPath, podName string,
-) error {
-	replacePassword := func() error {
-		return s.gerritClient.ReplacePassword(gerritApiUrl, spec.GerritDefaultAdminUser,
-			spec.GerritDefaultAdminPassword, adminPassword)
-	}
-
-	err := replacePassword()
-	if !gerritClient.IsErrUnauthorized(err) {
-		return err
-	}
-
-	err = s.gerritClient.InitAdminUser(instance, s.PlatformService, gerritScriptsPath, podName)
-	if err != nil {
-		return fmt.Errorf("failed to initialize Gerrit Admin User: %w", err)
-	}
-
-	err = replacePassword()
+func (s ComponentService) bootstrapAdminPassword(instance *gerritApi.Gerrit, gerritApiUrl, adminPassword string) error {
+	err := s.gerritClient.ReplacePassword(gerritApiUrl, spec.GerritDefaultAdminUser,
+		spec.GerritDefaultAdminPassword, adminPassword)
 	if gerritClient.IsErrUnauthorized(err) {
-		return fmt.Errorf("password in Secret %s does not match Gerrit: %w",
+		return fmt.Errorf("the admin account is missing or the password in Secret %s does not match Gerrit: "+
+			"only the chart makes the account, at the start of its Gerrit pod: %w",
 			formatSecretName(instance.Name, spec.GerritAdminSecretPostfix), err)
 	}
 
 	return err
-}
-
-// correctSiteOwner changes the owner of the site only when a file has a wrong owner:
-// the change goes over all Gerrit data.
-func (s ComponentService) correctSiteOwner(podNamespace, podName string) error {
-	wrongOwner, err := s.execInPod(podNamespace, podName,
-		`find /var/gerrit/review_site \( ! -user gerrit2 -o ! -group gerrit2 \) -print -quit`)
-	if err != nil {
-		return err
-	}
-
-	if wrongOwner == "" {
-		return nil
-	}
-
-	log.Info("changing the owner of the Gerrit site", "first file with a wrong owner", wrongOwner)
-
-	_, err = s.execInPod(podNamespace, podName, "chown -R gerrit2:gerrit2 /var/gerrit/review_site")
-
-	return err
-}
-
-func (s ComponentService) execInPod(podNamespace, podName, command string) (string, error) {
-	stdout, _, err := s.PlatformService.ExecInPod(podNamespace, podName, []string{"/bin/sh", "-c", command})
-	if err != nil {
-		return "", fmt.Errorf("failed to exec command %q in a pod %q: %w", command, podName, err)
-	}
-
-	output, err := io.ReadAll(stdout)
-	if err != nil {
-		return "", fmt.Errorf("failed to read the output of command %q in a pod %q: %w", command, podName, err)
-	}
-
-	return strings.TrimSpace(string(output)), nil
 }
 
 // setAnnotation add key:value to current resource annotation.

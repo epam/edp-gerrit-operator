@@ -334,24 +334,6 @@ func (_m *ClientInterface) GroupExists(groupName string) (bool, error) {
 	return r0, r1
 }
 
-// InitAdminUser provides a mock function with given fields: instance, platformService, GerritScriptsPath, podName
-func (_m *ClientInterface) InitAdminUser(instance *v1.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string) error {
-	ret := _m.Called(instance, platformService, GerritScriptsPath, podName)
-
-	if len(ret) == 0 {
-		panic("no return value specified for InitAdminUser")
-	}
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(*v1.Gerrit, platform.PlatformService, string, string) error); ok {
-		r0 = rf(instance, platformService, GerritScriptsPath, podName)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
-}
-
 // InitAllProjects provides a mock function with given fields: instance, platformService, GerritScriptsPath, podName
 func (_m *ClientInterface) InitAllProjects(instance *v1.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string) error {
 	ret := _m.Called(instance, platformService, GerritScriptsPath, podName)

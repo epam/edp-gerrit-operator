@@ -81,6 +81,12 @@ spec:
           volumeMounts:
             - mountPath: /var/gerrit/review_site
               name: {{ .Values.gerrit.name }}-data
+            - mountPath: /docker-entrypoint-init.d/10-admin-account.sh
+              name: init-scripts
+              subPath: 10-admin-account.sh
+            - mountPath: /docker-entrypoint-init.d/admin-account
+              name: init-scripts
+              subPath: admin-account
       dnsPolicy: ClusterFirst
       restartPolicy: Always
       schedulerName: default-scheduler
@@ -92,6 +98,9 @@ spec:
         - name: {{ .Values.gerrit.name }}-data
           persistentVolumeClaim:
             claimName: {{ .Values.gerrit.name }}-data
+        - name: init-scripts
+          configMap:
+            name: {{ .Values.gerrit.name }}-init-scripts
       {{- with .Values.gerrit.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

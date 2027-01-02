@@ -28,9 +28,9 @@ A Helm chart for KubeRocketCI Gerrit Operator
 | gerrit.caCerts.enabled | bool | `false` | Flag for enabling additional CA certificates |
 | gerrit.caCerts.image | string | `"eclipse-temurin:21.0.13.1_2-jre-alpine-3.24"` | Change init CA certificates container image |
 | gerrit.caCerts.secret | string | `"secret-name"` | Name of the secret containing additional CA certificates |
-| gerrit.deploy | bool | `true` | Flag to enable/disable Gerrit deploy. Before you delete the namespace or the release, delete the Gerrit resource: see [Uninstallation](https://github.com/epam/edp-gerrit-operator#uninstallation) |
+| gerrit.deploy | bool | `true` | Flag to enable/disable Gerrit deploy. With `false` the operator makes no Gerrit account `admin`: only the Gerrit pod of this chart makes it. Another Gerrit must have this account, with the password of the Secret `<name>-admin-password`. Before you delete the namespace or the release, delete the Gerrit resource: see [Uninstallation](https://github.com/epam/edp-gerrit-operator#uninstallation) |
 | gerrit.extraEnv | list | `[]` | Additional environment variables |
-| gerrit.image | string | `"epamedp/edp-gerrit"` | Define gerrit docker image name |
+| gerrit.image | string | `"epamedp/edp-gerrit"` | Define gerrit docker image name. The entry point of another image must run `/docker-entrypoint-init.d/*.sh` before the start of Gerrit, with `su-exec` and the variables `GERRIT_USER` and `GERRIT_SITE`: see [edp-gerrit](https://github.com/epam/edp-gerrit) |
 | gerrit.imagePullPolicy | string | `"IfNotPresent"` | If defined, a imagePullPolicy applied for gerrit deployment |
 | gerrit.imagePullSecrets | string | `nil` | Secrets to pull from private Docker registry; |
 | gerrit.ingress.annotations | object | `{"nginx.ingress.kubernetes.io/proxy-body-size":"0"}` | Annotations of the Ingress or OpenShift Route. proxy-body-size "0": no body limit. The ingress-nginx default (1m) rejects larger Git pushes with 413. To keep a limit, set a size, for example "512m" |
