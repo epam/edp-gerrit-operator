@@ -75,7 +75,7 @@ func newFakeGerrit(t *testing.T, answers map[string]answer) *fakeGerrit {
 
 		w.WriteHeader(a.status)
 
-		_, err = w.Write([]byte(a.body))
+		_, err = io.Copy(w, strings.NewReader(a.body))
 		assert.NoError(t, err)
 	}))
 	t.Cleanup(f.Close)

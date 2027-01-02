@@ -250,7 +250,7 @@ func (g *gitGerrit) serveREST(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(a.status)
-	_, _ = io.WriteString(w, a.body)
+	_, _ = io.Copy(w, strings.NewReader(a.body))
 }
 
 func (g *gitGerrit) setUp(t *testing.T) error {

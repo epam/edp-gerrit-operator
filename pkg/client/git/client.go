@@ -1,7 +1,7 @@
 package git
 
 import (
-	"crypto/sha1"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
@@ -20,7 +20,6 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-logr/logr"
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
@@ -32,6 +31,9 @@ var (
 
 // maxDirNameLength is the limit of the usual Linux file systems, in bytes.
 const maxDirNameLength = 255
+
+// changeIDSize is the number of bytes in a Gerrit Change-Id: "I" and 40 hexadecimal characters.
+const changeIDSize = 20
 
 type Client struct {
 	username, password string
@@ -521,15 +523,8 @@ func (c *Client) createRemoteWithCredential(repo *git.Repository, baseRemoteName
 }
 
 func (*Client) GenerateChangeID() (string, error) {
-	changeID, err := uuid.NewRandom()
-	if err != nil {
-		return "", fmt.Errorf("failed to generate uuid, %w", err)
-	}
+	id := make([]byte, changeIDSize)
+	_, _ = rand.Read(id)
 
-	h := sha1.New()
-	if _, err := h.Write([]byte(changeID.String())); err != nil {
-		return "", fmt.Errorf("failed to write to hash: %w", err)
-	}
-
-	return fmt.Sprintf("I%x", h.Sum(nil)), nil
+	return fmt.Sprintf("I%x", id), nil
 }
