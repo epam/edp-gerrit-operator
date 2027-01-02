@@ -2,12 +2,13 @@ package gerrit
 
 import (
 	"context"
-	"strings"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	coreV1Api "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -18,6 +19,19 @@ import (
 	gerritClientMocks "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit/mocks"
 	"github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit/spec"
 )
+
+// expectConfigure adds the answers of a Configure run with no error.
+// An earlier expectation of the same call wins.
+func expectConfigure(ps *pmock.PlatformService, gc *gerritClientMocks.ClientInterface) {
+	ps.On("GetExternalEndpoint", mock.Anything, mock.Anything).Return("", "", nil)
+	ps.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	ps.On("GetSecretData", mock.Anything, mock.Anything).
+		Return(map[string][]byte{password: []byte(testStoredPassword)}, nil)
+	ps.On("GetPods", mock.Anything, mock.Anything).Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, 1)}, nil)
+	gc.On("InitNewRestClient", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	gc.On("CheckCredentials").Return(http.StatusOK, nil)
+	gc.On("GroupExists", mock.Anything).Return(true, nil)
+}
 
 func TestComponentService_Configure_Errors(t *testing.T) {
 	t.Parallel()
@@ -58,13 +72,6 @@ func TestComponentService_Configure_Errors(t *testing.T) {
 				gc.On("InitNewRestClient", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(assert.AnError)
 			},
 			wantErr: "failed to initialize Gerrit REST client",
-		},
-		{
-			name: "owner of the site files",
-			fail: func(ps *pmock.PlatformService, _ *gerritClientMocks.ClientInterface) {
-				ps.On("ExecInPod", mock.Anything, mock.Anything, mock.Anything).Return(nil, nil, assert.AnError)
-			},
-			wantErr: "failed to exec command",
 		},
 		{
 			name: "read of the first group",
@@ -118,7 +125,6 @@ func TestComponentService_Configure_Errors(t *testing.T) {
 			gc := &gerritClientMocks.ClientInterface{}
 			tt.fail(ps, gc)
 			expectConfigure(ps, gc)
-			ps.On("ExecInPod", mock.Anything, mock.Anything, mock.Anything).Return(strings.NewReader(""), nil, nil)
 			gc.On("CreateGroup", mock.Anything, mock.Anything, mock.Anything).Return(nil, nil)
 
 			cl, instance := storeGerrit(t, CreateGerritInstance())

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -96,7 +95,6 @@ func newSetupEnv(t *testing.T, state gerritApi.AllProjectsSetupState, groups ...
 		})
 
 	ps := &pmock.PlatformService{}
-	ps.On("ExecInPod", mock.Anything, mock.Anything, mock.Anything).Return(strings.NewReader(""), nil, nil)
 	expectConfigure(ps, env.gerrit)
 
 	env.service = ComponentService{PlatformService: ps, gerritClient: env.gerrit, client: env.client}
@@ -304,22 +302,6 @@ func TestComponentService_Configure_AdminResetKeepsAllProjects(t *testing.T) {
 	require.NoError(t, env.configure(t))
 	assert.Equal(t, setupComplete, env.state(t))
 	assert.Zero(t, env.scripts)
-}
-
-// The next reconcile does not see that the Gerrit is new: nothing may fail between the two steps.
-func TestComponentService_Configure_SiteOwnerBeforeAdminPassword(t *testing.T) {
-	t.Parallel()
-
-	ps := &pmock.PlatformService{}
-	onPodCommand(ps, findWrongOwner).Return(nil, nil, assert.AnError)
-
-	gc := &gerritClientMocks.ClientInterface{}
-	gc.On("CheckCredentials").Return(http.StatusUnauthorized, nil)
-	expectConfigure(ps, gc)
-
-	err := ComponentService{PlatformService: ps, gerritClient: gc}.Configure(context.Background(), CreateGerritInstance())
-	require.ErrorIs(t, err, assert.AnError)
-	gc.AssertNotCalled(t, "ReplacePassword", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestComponentService_Configure_GroupAlreadyExists(t *testing.T) {

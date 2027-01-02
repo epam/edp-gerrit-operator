@@ -1,0 +1,11 @@
+{{- if .Values.gerrit.deploy }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    app: {{ .Values.gerrit.name }}
+    {{- include "gerrit-operator.labels" . | nindent 4 }}
+  name: {{ .Values.gerrit.name }}-init-scripts
+data:
+  {{- (.Files.Glob "files/gerrit-init/*").AsConfig | nindent 2 }}
+{{- end }}

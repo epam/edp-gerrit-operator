@@ -28,6 +28,9 @@ spec:
         - name: {{ .Values.gerrit.name }}-data
           persistentVolumeClaim:
             claimName: {{ .Values.gerrit.name }}-data
+        - name: init-scripts
+          configMap:
+            name: {{ .Values.gerrit.name }}-init-scripts
       {{- if .Values.gerrit.caCerts.enabled }}
         - name: ca-certs
           secret:
@@ -75,6 +78,12 @@ spec:
           volumeMounts:
             - name: {{ .Values.gerrit.name }}-data
               mountPath: /var/gerrit/review_site
+            - name: init-scripts
+              mountPath: /docker-entrypoint-init.d/10-admin-account.sh
+              subPath: 10-admin-account.sh
+            - name: init-scripts
+              mountPath: /docker-entrypoint-init.d/admin-account
+              subPath: admin-account
             {{- if .Values.gerrit.caCerts.enabled }}
             - name: {{ .Values.gerrit.name }}-data
               mountPath: /var/gerrit/review_site/certs

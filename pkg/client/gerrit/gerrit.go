@@ -114,33 +114,6 @@ func (gc *Client) GetUser(username string) (*int, error) {
 	return &status, nil
 }
 
-func (*Client) InitAdminUser(instance *gerritApi.Gerrit, k8sService platform.PlatformService, gerritScriptsPath, podName string) error {
-	addInitialAdminUserScript, err := os.ReadFile(filepath.FromSlash(fmt.Sprintf("%v/add-initial-admin-user.sh", gerritScriptsPath)))
-	if err != nil {
-		return errors.Wrapf(err, "Failed to read add-initial-admin-user.sh script")
-	}
-
-	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
-		[]string{path, containerFlag, "mkdir -p /tmp/scripts && touch /tmp/scripts/add-initial-admin-user.sh && chmod +x /tmp/scripts/add-initial-admin-user.sh"})
-	if err != nil {
-		return errors.Wrapf(err, "Failed to create add-initial-admin-user.sh script inside gerrit pod")
-	}
-
-	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
-		[]string{path, containerFlag, fmt.Sprintf("echo \"%v\" > /tmp/scripts/add-initial-admin-user.sh", string(addInitialAdminUserScript))})
-	if err != nil {
-		return errors.Wrapf(err, "Failed to add content to add-initial-admin-user.sh script inside gerrit pod")
-	}
-
-	_, _, err = k8sService.ExecInPod(instance.Namespace, podName,
-		[]string{path, containerFlag, "sh /tmp/scripts/add-initial-admin-user.sh"})
-	if err != nil {
-		return errors.Wrapf(err, "Failed to execute add-initial-admin-user.sh script inside gerrit pod")
-	}
-
-	return nil
-}
-
 // ReplacePassword logs in with currentPassword and stores newPassword as the authentication token of the user.
 // Gerrit refuses currentPassword after that. A refused login gives an UnauthorizedError.
 func (*Client) ReplacePassword(url, username, currentPassword, newPassword string) error {

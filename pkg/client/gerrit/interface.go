@@ -24,7 +24,6 @@ type ClientInterface interface {
 	ChangeGet(changeID string) (*Change, error)
 	InitNewRestClient(instance *gerritApi.Gerrit, url string, user string, password string) error
 	CheckCredentials() (int, error)
-	InitAdminUser(instance *gerritApi.Gerrit, platformService platform.PlatformService, GerritScriptsPath string, podName string) error
 	GroupExists(groupName string) (bool, error)
 	InitAllProjects(instance *gerritApi.Gerrit, platformService platform.PlatformService, GerritScriptsPath string,
 		podName string) error

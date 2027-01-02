@@ -59,11 +59,11 @@ securityContext:
   allowPrivilegeEscalation: false
 
 gerrit:
-  # --  Flag to enable/disable Gerrit deploy. Before you delete the namespace or the release, delete the Gerrit resource: see [Uninstallation](https://github.com/epam/edp-gerrit-operator#uninstallation)
+  # --  Flag to enable/disable Gerrit deploy. With `false` the operator makes no Gerrit account `admin`: only the Gerrit pod of this chart makes it. Another Gerrit must have this account, with the password of the Secret `<name>-admin-password`. Before you delete the namespace or the release, delete the Gerrit resource: see [Uninstallation](https://github.com/epam/edp-gerrit-operator#uninstallation)
   deploy: true
   # --  Gerrit name. The operator makes the password Secret of the CI user, `<name>-ciuser-password`, and the GitServer Secret, `ci-gerrit`. A change of the password Secret does not change the token in the GitServer Secret or the password in Gerrit. A deleted password Secret comes back with a new password that Gerrit does not accept: write the old password into it
   name: "gerrit"
-  # -- Define gerrit docker image name
+  # -- Define gerrit docker image name. The entry point of another image must run `/docker-entrypoint-init.d/*.sh` before the start of Gerrit, with `su-exec` and the variables `GERRIT_USER` and `GERRIT_SITE`: see [edp-gerrit](https://github.com/epam/edp-gerrit)
   image: "epamedp/edp-gerrit"
   # -- Define gerrit docker image tag. Lowest supported version: 3.14
   version: "3.14.6"

@@ -2,7 +2,6 @@ package gerrit
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -32,7 +31,6 @@ func newBootstrapEnv(t *testing.T, storedStatus int) (ComponentService, *gerritC
 	ps.On("GetSecretData", mock.Anything, mock.Anything).
 		Return(map[string][]byte{password: []byte(testStoredPassword)}, nil)
 	ps.On("GetPods", mock.Anything, mock.Anything).Return(&coreV1Api.PodList{Items: make([]coreV1Api.Pod, 1)}, nil)
-	ps.On("ExecInPod", mock.Anything, mock.Anything, mock.Anything).Return(strings.NewReader(""), nil, nil)
 
 	gc := &gerritClientMocks.ClientInterface{}
 	gc.On("InitNewRestClient", mock.Anything, testRestURL, "admin", testStoredPassword).Return(nil)
@@ -46,30 +44,13 @@ func onReplacePassword(gc *gerritClientMocks.ClientInterface, err error) {
 	gc.On("ReplacePassword", testRestURL, "admin", "secret", testStoredPassword).Return(err).Once()
 }
 
-func onInitAdminUser(gc *gerritClientMocks.ClientInterface, err error) {
-	gc.On("InitAdminUser", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return(err).Once()
-}
-
 func TestComponentService_Configure_AdminPasswordOfNewGerrit(t *testing.T) {
 	svc, gc := newBootstrapEnv(t, http.StatusUnauthorized)
-	onReplacePassword(gc, gerrit.UnauthorizedError("refused"))
-	onInitAdminUser(gc, nil)
 	onReplacePassword(gc, nil)
 
 	require.NoError(t, svc.Configure(context.Background(), configuredGerrit()))
 
-	gc.AssertNumberOfCalls(t, "InitAdminUser", 1)
-	gc.AssertNumberOfCalls(t, "ReplacePassword", 2)
-}
-
-func TestComponentService_Configure_AdminPasswordAfterInterruptedBootstrap(t *testing.T) {
-	svc, gc := newBootstrapEnv(t, http.StatusUnauthorized)
-	onReplacePassword(gc, nil)
-
-	require.NoError(t, svc.Configure(context.Background(), configuredGerrit()))
-
-	gc.AssertNotCalled(t, "InitAdminUser", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	gc.AssertNumberOfCalls(t, "ReplacePassword", 1)
 }
 
 func TestComponentService_Configure_NoBootstrapWithValidAdminPassword(t *testing.T) {
@@ -77,64 +58,32 @@ func TestComponentService_Configure_NoBootstrapWithValidAdminPassword(t *testing
 
 	require.NoError(t, svc.Configure(context.Background(), configuredGerrit()))
 
-	gc.AssertNotCalled(t, "InitAdminUser", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	gc.AssertNotCalled(t, "ReplacePassword", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestComponentService_Configure_AdminPasswordError(t *testing.T) {
-	errTest := errors.New("test")
-
 	tests := []struct {
-		name          string
-		setUp         func(gc *gerritClientMocks.ClientInterface)
-		wantErr       error
-		wantPasswords int
-		wantInits     int
-		wantMismatch  bool
+		name       string
+		err        error
+		wantAdvice bool
 	}{
-		{
-			name:          "first login fails",
-			setUp:         func(gc *gerritClientMocks.ClientInterface) { onReplacePassword(gc, errTest) },
-			wantErr:       errTest,
-			wantPasswords: 1,
-		},
-		{
-			name: "init script fails",
-			setUp: func(gc *gerritClientMocks.ClientInterface) {
-				onReplacePassword(gc, gerrit.UnauthorizedError("refused"))
-				onInitAdminUser(gc, errTest)
-			},
-			wantErr:       errTest,
-			wantPasswords: 1,
-			wantInits:     1,
-		},
-		{
-			name: "initial password is refused after the init script",
-			setUp: func(gc *gerritClientMocks.ClientInterface) {
-				onReplacePassword(gc, gerrit.UnauthorizedError("first login"))
-				onInitAdminUser(gc, nil)
-				onReplacePassword(gc, gerrit.UnauthorizedError("second login"))
-			},
-			wantErr:       gerrit.UnauthorizedError("second login"),
-			wantPasswords: 2,
-			wantInits:     1,
-			wantMismatch:  true,
-		},
+		{name: "request fails", err: assert.AnError},
+		{name: "initial password is refused", err: gerrit.UnauthorizedError("refused"), wantAdvice: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			svc, gc := newBootstrapEnv(t, http.StatusUnauthorized)
-			tt.setUp(gc)
+			onReplacePassword(gc, tt.err)
 
 			err := svc.Configure(context.Background(), configuredGerrit())
-			require.ErrorIs(t, err, tt.wantErr)
+			require.ErrorIs(t, err, tt.err)
 
 			assert.NotContains(t, err.Error(), testStoredPassword)
-			assert.Equal(t, tt.wantMismatch,
-				strings.Contains(err.Error(), "Secret name-admin-password does not match Gerrit"))
-			gc.AssertNumberOfCalls(t, "ReplacePassword", tt.wantPasswords)
-			gc.AssertNumberOfCalls(t, "InitAdminUser", tt.wantInits)
+			assert.Equal(t, tt.wantAdvice, strings.Contains(err.Error(),
+				"the admin account is missing or the password in Secret name-admin-password does not match Gerrit: "+
+					"only the chart makes the account, at the start of its Gerrit pod"))
+			gc.AssertNumberOfCalls(t, "ReplacePassword", 1)
 		})
 	}
 }
