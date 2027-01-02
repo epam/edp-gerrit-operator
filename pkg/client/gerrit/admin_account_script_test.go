@@ -30,24 +30,24 @@ type localPod struct {
 	root string
 }
 
-// command keeps the Git configuration and the Git variables of the host away from the test.
-func (p localPod) command(name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
-	cmd.Env = []string{
+// env keeps the Git configuration and the Git variables of the host away from the test.
+func (p localPod) env() []string {
+	return []string{
 		"PATH=" + filepath.Join(p.root, "bin") + ":" + os.Getenv("PATH"), "HOME=" + p.root, "GIT_CONFIG_NOSYSTEM=1",
 		"GERRIT_SITE=" + filepath.Join(p.root, "var/gerrit/review_site"), "GERRIT_USER=gerrit2",
 	}
-
-	return cmd
 }
 
-func (p localPod) run(t *testing.T, name string, args ...string) string {
+func (p localPod) shell(t *testing.T, script string, args ...string) *exec.Cmd {
 	t.Helper()
 
-	out, err := p.command(name, args...).CombinedOutput()
-	require.NoError(t, err, string(out))
+	file := filepath.Join(t.TempDir(), "script.sh")
+	require.NoError(t, os.WriteFile(file, []byte(script), 0o600))
 
-	return strings.TrimSpace(string(out))
+	cmd := exec.Command("/bin/sh", append([]string{file}, args...)...)
+	cmd.Env = p.env()
+
+	return cmd
 }
 
 func (p localPod) allUsers() string {
@@ -57,7 +57,19 @@ func (p localPod) allUsers() string {
 func (p localPod) git(t *testing.T, args ...string) string {
 	t.Helper()
 
-	return p.run(t, "git", append([]string{"--git-dir", p.allUsers()}, args...)...)
+	cmd := exec.Command("git", append([]string{"--git-dir", p.allUsers()}, args...)...)
+	cmd.Env = p.env()
+
+	return output(t, cmd)
+}
+
+func output(t *testing.T, cmd *exec.Cmd) string {
+	t.Helper()
+
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	return strings.TrimSpace(string(out))
 }
 
 // start runs the files of the chart as the entry point of the Gerrit image does.
@@ -74,7 +86,7 @@ for f in "$1"/*; do
 done
 echo "Starting Gerrit..."
 `
-	cmd := p.command("/bin/sh", "-c", entrypoint, "sh", filepath.Join(p.root, initScriptsDir))
+	cmd := p.shell(t, entrypoint, filepath.Join(p.root, initScriptsDir))
 	out, err := cmd.CombinedOutput()
 	require.NotNil(t, cmd.ProcessState, "%v", err)
 
@@ -176,7 +188,7 @@ git -C "$1/seed" mv note group.config
 git -C "$1/seed" commit -qm group
 git -C "$1/seed" push -q "$3" HEAD:"$2"
 `
-	pod.run(t, "/bin/sh", "-c", script, "sh", pod.root, adminGroupRef, pod.allUsers())
+	output(t, pod.shell(t, script, pod.root, adminGroupRef, pod.allUsers()))
 
 	return pod
 }
@@ -232,8 +244,7 @@ mkdir -p "$(dirname "$4")"
 git commit -q --allow-empty -m ids && git push -q "$REPO" HEAD:refs/meta/external-ids
 git --git-dir="$REPO" update-ref refs/sequences/accounts "$(echo 1000002 | git --git-dir="$REPO" hash-object -w --stdin)"
 `
-			pod.run(t, "/bin/sh", "-c", script, "sh", pod.root, adminGroupRef, adminExternalID, tt.externalID,
-				pod.allUsers())
+			output(t, pod.shell(t, script, pod.root, adminGroupRef, adminExternalID, tt.externalID, pod.allUsers()))
 
 			before := pod.git(t, "show-ref")
 
@@ -278,7 +289,7 @@ git checkout -q --orphan user && git rm -qrf .
 printf '[account]\n\tfullName = user\n' > account.config
 git add . && git commit -qm user && git push -q "$REPO" HEAD:refs/users/00/1000000
 `
-	pod.run(t, "/bin/sh", "-c", script, "sh", pod.root, pod.allUsers())
+	output(t, pod.shell(t, script, pod.root, pod.allUsers()))
 
 	before := pod.git(t, "show-ref")
 

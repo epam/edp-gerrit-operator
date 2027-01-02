@@ -213,8 +213,14 @@ func TestClient_GerritBaseURL(t *testing.T) {
 
 func TestClient_GenerateChangeID(t *testing.T) {
 	cl := Client{}
-	_, err := cl.GenerateChangeID()
-	assert.NoError(t, err)
+
+	first, err := cl.GenerateChangeID()
+	require.NoError(t, err)
+	assert.Regexp(t, "^I[0-9a-f]{40}$", first)
+
+	second, err := cl.GenerateChangeID()
+	require.NoError(t, err)
+	assert.NotEqual(t, first, second)
 }
 
 func TestClient_SetFileContents(t *testing.T) {

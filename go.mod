@@ -7,7 +7,6 @@ require (
 	github.com/epam/edp-common v0.0.0-20230104131608-33d095012fe8
 	github.com/go-git/go-git/v5 v5.19.2
 	github.com/go-logr/logr v1.4.3
-	github.com/google/uuid v1.6.0
 	github.com/gosimple/slug v1.13.1
 	github.com/jarcoal/httpmock v1.2.0
 	github.com/openshift/api v0.0.0-20260710095909-1cb630ce7109
@@ -58,6 +57,7 @@ require (
 	github.com/gogo/protobuf v1.3.2 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/google/gnostic-models v0.7.0 // indirect
+	github.com/google/uuid v1.6.0 // indirect
 	github.com/gosimple/unidecode v1.0.1 // indirect
 	github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
