@@ -19,6 +19,10 @@ const (
 	adminExternalID = "b54915000d281bb92f990131b8356c67fa065353"
 
 	initScriptsDir = "/docker-entrypoint-init.d/"
+	adminTokenDir  = "/run/secrets/gerrit-admin/"
+
+	testAdminHash  = "bcrypt0:4:AAECAwQFBgcICQoLDA0ODw==:AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"
+	otherAdminHash = "bcrypt0:4:other:hash"
 )
 
 // localPod is a directory on the local host with the files of a Gerrit pod.
@@ -96,17 +100,27 @@ func (p localPod) assertAdminAccount(t *testing.T) {
 	assert.Equal(t, "1000000", p.git(t, "show", adminGroupRef+":members"))
 	assert.Equal(t, "1000001", p.git(t, "cat-file", "-p", accountSequence))
 
-	for key, want := range map[string]string{
-		"accountId": "1000000",
-		"email":     "admin@example.com",
-		"password":  "bcrypt:4:Tx3ksWeawlYm0uIh/HXw6w==:FWA2CWWI92yKHXKLMCy91Nfvk9leasFq",
-	} {
-		assert.Equal(t, want, p.git(t, "config", "--blob", externalIDsRef+":"+adminExternalID,
-			"externalId.username:admin."+key))
-	}
+	assert.Equal(t, "externalid.username:admin.accountid=1000000\nexternalid.username:admin.email=admin@example.com",
+		p.git(t, "config", "--list", "--blob", externalIDsRef+":"+adminExternalID))
+
+	hash, err := os.ReadFile(p.adminHashFile())
+	require.NoError(t, err)
+	assert.Equal(t, "token.default.hash="+string(hash),
+		p.git(t, "config", "--list", "--blob", adminBranch+":tokens.config"))
 }
 
-// copyInitScripts copies the scripts of the chart into the pod. The path of the pod directory changes in the text.
+func (p localPod) adminHashFile() string {
+	return filepath.Join(p.root, adminTokenDir, "hash")
+}
+
+func (p localPod) mountAdminHash(t *testing.T, hash string) {
+	t.Helper()
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(p.adminHashFile()), 0o755))
+	require.NoError(t, os.WriteFile(p.adminHashFile(), []byte(hash), 0o600))
+}
+
+// copyInitScripts copies the scripts of the chart into the pod. The paths of the pod directories change in the text.
 func (p localPod) copyInitScripts(t *testing.T) {
 	t.Helper()
 
@@ -121,7 +135,9 @@ func (p localPod) copyInitScripts(t *testing.T) {
 		script, err := os.ReadFile(filepath.Join(source, entry.Name()))
 		require.NoError(t, err)
 
-		text := strings.ReplaceAll(string(script), initScriptsDir, target+"/")
+		text := strings.NewReplacer(
+			initScriptsDir, target+"/", adminTokenDir, filepath.Join(p.root, adminTokenDir)+"/",
+		).Replace(string(script))
 		require.NoError(t, os.WriteFile(filepath.Join(target, entry.Name()), []byte(text), 0o600))
 	}
 }
@@ -132,6 +148,7 @@ func newLocalPod(t *testing.T) localPod {
 
 	pod := localPod{root: t.TempDir()}
 	pod.copyInitScripts(t)
+	pod.mountAdminHash(t, testAdminHash)
 
 	script := `
 set -e
@@ -174,7 +191,8 @@ func TestAdminAccountScript_NewSite(t *testing.T) {
 	assert.Contains(t, log, "admin-account: account 1000000 created")
 	assert.Contains(t, log, "ignoring admin-account")
 	pod.assertAdminAccount(t)
-	assert.Equal(t, "account.config", pod.git(t, "ls-tree", "--name-only", adminBranch))
+	assert.NotContains(t, log, testAdminHash)
+	assert.Equal(t, "account.config\ntokens.config", pod.git(t, "ls-tree", "--name-only", adminBranch))
 	assert.Equal(t, "group.config\nmembers", pod.git(t, "ls-tree", "--name-only", adminGroupRef))
 
 	user, err := os.ReadFile(filepath.Join(pod.root, "su-exec.log"))
@@ -219,6 +237,8 @@ git --git-dir="$REPO" update-ref refs/sequences/accounts "$(echo 1000002 | git -
 
 			before := pod.git(t, "show-ref")
 
+			pod.mountAdminHash(t, otherAdminHash)
+
 			assert.Contains(t, pod.startGerrit(t), "admin-account: the account exists, no change")
 			assert.Equal(t, before, pod.git(t, "show-ref"))
 		})
@@ -234,6 +254,8 @@ func TestAdminAccountScript_IncompleteAccount(t *testing.T) {
 	pod.git(t, "update-ref", "-d", accountSequence)
 
 	account := pod.git(t, "rev-parse", adminBranch)
+
+	pod.mountAdminHash(t, otherAdminHash)
 
 	assert.Contains(t, pod.startGerrit(t), "admin-account: account 1000000 created")
 	pod.assertAdminAccount(t)
@@ -305,4 +327,42 @@ func TestAdminAccountScript_NoAdministrators(t *testing.T) {
 	assert.Equal(t, 1, exitCode)
 	assert.Contains(t, log, "admin-account: no ref of the group Administrators")
 	assert.Equal(t, before, pod.git(t, "show-ref"))
+}
+
+func TestAdminAccountScript_NoHash(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		change  func(t *testing.T, pod localPod)
+		wantLog string
+	}{
+		{
+			name:    "file is absent",
+			change:  func(t *testing.T, pod localPod) { require.NoError(t, os.Remove(pod.adminHashFile())) },
+			wantLog: "No such file",
+		},
+		{
+			name:    "file is empty",
+			change:  func(t *testing.T, pod localPod) { pod.mountAdminHash(t, "") },
+			wantLog: "admin-account: the hash of the admin password is empty",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			pod := newLocalPod(t)
+			tt.change(t, pod)
+
+			before := pod.git(t, "show-ref")
+
+			log, exitCode := pod.start(t)
+
+			assert.Equal(t, 1, exitCode)
+			assert.Contains(t, log, tt.wantLog)
+			assert.Equal(t, before, pod.git(t, "show-ref"))
+		})
+	}
 }

@@ -31,6 +31,10 @@ spec:
         - name: init-scripts
           configMap:
             name: {{ .Values.gerrit.name }}-init-scripts
+        # The operator makes this Secret.
+        - name: admin-token
+          secret:
+            secretName: {{ .Values.gerrit.name }}-admin-token
       {{- if .Values.gerrit.caCerts.enabled }}
         - name: ca-certs
           secret:
@@ -84,6 +88,9 @@ spec:
             - name: init-scripts
               mountPath: /docker-entrypoint-init.d/admin-account
               subPath: admin-account
+            - name: admin-token
+              mountPath: /run/secrets/gerrit-admin
+              readOnly: true
             {{- if .Values.gerrit.caCerts.enabled }}
             - name: {{ .Values.gerrit.name }}-data
               mountPath: /var/gerrit/review_site/certs

@@ -18,6 +18,8 @@ const (
 	allProjects          = "All-Projects"
 	allProjectsConfigRef = "refs/meta/config"
 	groupsFile           = "groups"
+	projectFile          = "project.config"
+	webhooksFile         = "webhooks.config"
 
 	// adminEmail is the email of the admin account. Gerrit refuses a commit with an email that the account does not have.
 	adminEmail = "admin@example.com"
@@ -44,18 +46,12 @@ func (gc *Client) InitAllProjects() error {
 		return err
 	}
 
-	workDir, err := os.MkdirTemp("", "all-projects-")
+	gitClient, removeClones, err := gc.newGitClient()
 	if err != nil {
-		return errors.Wrap(err, "unable to create the work directory")
+		return err
 	}
 
-	defer func() {
-		if removeErr := os.RemoveAll(workDir); removeErr != nil {
-			log.Error(removeErr, "unable to remove the work directory", "path", workDir)
-		}
-	}()
-
-	gitClient := git.New(gc.resty.HostURL, workDir, gc.resty.UserInfo.Username, gc.resty.UserInfo.Password)
+	defer removeClones()
 
 	err = commitAllProjectsConfig(gitClient, groups)
 	if errors.Is(err, git.ErrNothingToCommit) {
@@ -87,6 +83,63 @@ func (gc *Client) InitAllProjects() error {
 	return errors.Wrapf(err, "unable to push the configuration of %s", allProjects)
 }
 
+// HasAllProjectsSetup looks for the CI user, webhooks.config and the label Verified: no controller makes them before
+// the setup. An All-Projects of an old operator has no webhooks.config.
+func (gc *Client) HasAllProjectsSetup() (bool, error) {
+	ciUserExists, err := gc.userExists(spec.GerritDefaultCiUserUser)
+	if err != nil || ciUserExists {
+		return ciUserExists, err
+	}
+
+	gitClient, removeClones, err := gc.newGitClient()
+	if err != nil {
+		return false, err
+	}
+
+	defer removeClones()
+
+	clonePath, err := gitClient.CloneRef(allProjects, allProjectsConfigRef)
+	if err != nil {
+		return false, errors.Wrapf(err, "unable to clone %s", allProjects)
+	}
+
+	webhooks, err := readConfigFile(clonePath, webhooksFile)
+	if err != nil {
+		return false, err
+	}
+
+	config, err := readConfigFile(clonePath, projectFile)
+	if err != nil {
+		return false, err
+	}
+
+	return webhooks != "" || strings.Contains(config, `[label "Verified"]`), nil
+}
+
+func (gc *Client) newGitClient() (gitClient *git.Client, removeClones func(), err error) {
+	workDir, err := os.MkdirTemp("", "all-projects-")
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "unable to create the work directory")
+	}
+
+	removeClones = func() {
+		if removeErr := os.RemoveAll(workDir); removeErr != nil {
+			log.Error(removeErr, "unable to remove the work directory", "path", workDir)
+		}
+	}
+
+	return git.New(gc.resty.HostURL, workDir, gc.resty.UserInfo.Username, gc.resty.UserInfo.Password), removeClones, nil
+}
+
+func readConfigFile(clonePath, file string) (string, error) {
+	content, err := os.ReadFile(filepath.Join(clonePath, file))
+	if err != nil && !os.IsNotExist(err) {
+		return "", errors.Wrapf(err, "unable to read %s of %s", file, allProjects)
+	}
+
+	return string(content), nil
+}
+
 // commitAllProjectsConfig commits the configuration in a new clone.
 // It returns git.ErrNothingToCommit if All-Projects has the configuration.
 func commitAllProjectsConfig(gitClient *git.Client, groups []groupLine) error {
@@ -95,15 +148,15 @@ func commitAllProjectsConfig(gitClient *git.Client, groups []groupLine) error {
 		return errors.Wrapf(err, "unable to clone %s", allProjects)
 	}
 
-	currentGroups, err := os.ReadFile(filepath.Join(clonePath, groupsFile))
-	if err != nil && !os.IsNotExist(err) {
-		return errors.Wrapf(err, "unable to read the groups of %s", allProjects)
+	currentGroups, err := readConfigFile(clonePath, groupsFile)
+	if err != nil {
+		return err
 	}
 
 	contents := map[string]string{
-		"project.config":  projectConfig,
-		"webhooks.config": webhooksConfig,
-		groupsFile:        updateGroups(string(currentGroups), groups),
+		projectFile:  projectConfig,
+		webhooksFile: webhooksConfig,
+		groupsFile:   updateGroups(currentGroups, groups),
 	}
 
 	for file, content := range contents {

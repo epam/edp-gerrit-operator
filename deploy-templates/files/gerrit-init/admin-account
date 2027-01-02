@@ -19,6 +19,10 @@ if git rev-parse -q --verify refs/meta/external-ids >/dev/null; then
   fi
 fi
 
+# "set -e" ignores a cat that fails inside an argument of another command.
+token_hash="$(cat /run/secrets/gerrit-admin/hash)"
+[ -n "${token_hash}" ] || { echo "admin-account: the hash of the admin password is empty" >&2; exit 1; }
+
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 export GIT_INDEX_FILE="${work}/index"
@@ -44,9 +48,10 @@ group_ref="$(git for-each-ref --format='%(refname)' "refs/groups/*/${group}")"
 
 members="$(commit "${group_ref}" "Add the admin account to Administrators" members 1000000)"
 account="$(commit refs/users/00/1000000 "Create the admin account" \
-  account.config "$(printf '[account]\n\tfullName = admin\n\tpreferredEmail = admin@example.com')")"
+  account.config "$(printf '[account]\n\tfullName = admin\n\tpreferredEmail = admin@example.com')" \
+  tokens.config "$(printf '[token "default"]\n\thash = %s' "${token_hash}")")"
 external="$(commit refs/meta/external-ids "Add the external ID of the admin account" \
-  "${external_id}" "$(printf '[externalId "username:admin"]\n\taccountId = 1000000\n\temail = admin@example.com\n\tpassword = bcrypt:4:Tx3ksWeawlYm0uIh/HXw6w==:FWA2CWWI92yKHXKLMCy91Nfvk9leasFq')")"
+  "${external_id}" "$(printf '[externalId "username:admin"]\n\taccountId = 1000000\n\temail = admin@example.com')")"
 sequence="$(printf 1000001 | git hash-object -w --stdin)"
 
 git update-ref --stdin <<END

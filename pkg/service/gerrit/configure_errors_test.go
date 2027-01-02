@@ -23,7 +23,6 @@ import (
 // An earlier expectation of the same call wins.
 func expectConfigure(ps *pmock.PlatformService, gc *gerritClientMocks.ClientInterface) {
 	ps.On("GetExternalEndpoint", mock.Anything, mock.Anything).Return("", "", nil)
-	ps.On("CreateSecret", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 	ps.On("GetSecretData", mock.Anything, mock.Anything).
 		Return(map[string][]byte{password: []byte(testStoredPassword)}, nil)
 	gc.On("InitNewRestClient", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)

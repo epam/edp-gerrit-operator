@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"slices"
 
 	"github.com/dchest/uniuri"
 	"github.com/pkg/errors"
@@ -27,6 +26,8 @@ var log = ctrl.Log.WithName("service_gerrit")
 const (
 	user     = "user"
 	password = "password"
+	// tokenHash is the name of the file that the init script of the chart reads.
+	tokenHash = "hash"
 
 	secretTypeLabel      = "app.edp.epam.com/secret-type"
 	secretTypeRepository = "repository"
@@ -38,6 +39,7 @@ const (
 
 // Interface expresses behavior of the Gerrit EDP Component.
 type Interface interface {
+	CreateAdminSecrets(instance *gerritApi.Gerrit) error
 	IsDeploymentReady(instance *gerritApi.Gerrit) (bool, error)
 	Configure(ctx context.Context, instance *gerritApi.Gerrit) error
 	ExposeConfiguration(ctx context.Context, instance *gerritApi.Gerrit) (*gerritApi.Gerrit, error)
@@ -99,6 +101,51 @@ func (s ComponentService) runningInCluster() bool {
 	return false
 }
 
+func (s ComponentService) CreateAdminSecrets(instance *gerritApi.Gerrit) error {
+	passwordSecretName := formatSecretName(instance.Name, spec.GerritAdminSecretPostfix)
+
+	err := s.PlatformService.CreateSecret(
+		instance,
+		passwordSecretName,
+		map[string][]byte{
+			user:     []byte(spec.GerritDefaultAdminUser),
+			password: []byte(uniuri.New()),
+		},
+		map[string]string{},
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create admin Secret %s for Gerrit: %w", passwordSecretName, err)
+	}
+
+	adminPassword, err := s.getGerritAdminPassword(instance)
+	if err != nil {
+		return err
+	}
+
+	if adminPassword == "" {
+		return fmt.Errorf("the key %s of Secret %s is empty", password, passwordSecretName)
+	}
+
+	if len(adminPassword) > maxPasswordLength {
+		return fmt.Errorf("the key %s of Secret %s has more than %d bytes", password, passwordSecretName, maxPasswordLength)
+	}
+
+	hash, err := gerritPasswordHash(adminPassword)
+	if err != nil {
+		return fmt.Errorf("failed to hash the password of Secret %s: %w", passwordSecretName, err)
+	}
+
+	tokenSecretName := formatSecretName(instance.Name, spec.GerritAdminTokenSecretPostfix)
+
+	err = s.PlatformService.CreateSecret(
+		instance, tokenSecretName, map[string][]byte{tokenHash: []byte(hash)}, map[string]string{})
+	if err != nil {
+		return fmt.Errorf("failed to create Secret %s: %w", tokenSecretName, err)
+	}
+
+	return nil
+}
+
 // IsDeploymentReady check if DC for Gerrit is ready.
 func (s ComponentService) IsDeploymentReady(instance *gerritApi.Gerrit) (bool, error) {
 	isReady, err := s.PlatformService.IsDeploymentReady(instance)
@@ -111,21 +158,6 @@ func (s ComponentService) IsDeploymentReady(instance *gerritApi.Gerrit) (bool, e
 
 // Configure contains logic related to self configuration of the Gerrit EDP Component.
 func (s ComponentService) Configure(ctx context.Context, instance *gerritApi.Gerrit) error {
-	adminSecretName := formatSecretName(instance.Name, spec.GerritAdminSecretPostfix)
-
-	err := s.PlatformService.CreateSecret(
-		instance,
-		adminSecretName,
-		map[string][]byte{
-			user:     []byte(spec.GerritDefaultAdminUser),
-			password: []byte(uniuri.New()),
-		},
-		map[string]string{},
-	)
-	if err != nil {
-		return errors.Wrapf(err, "failed to create admin Secret %s for Gerrit", adminSecretName)
-	}
-
 	gerritApiUrl, err := s.getGerritRestApiUrl(instance)
 	if err != nil {
 		return errors.Wrapf(err, "failed to get Gerrit REST API URL %v/%v", instance.Namespace, instance.Name)
@@ -146,23 +178,20 @@ func (s ComponentService) Configure(ctx context.Context, instance *gerritApi.Ger
 		return fmt.Errorf("failed to check credentials in Gerrit: %w", err)
 	}
 
-	if status != http.StatusUnauthorized && status >= http.StatusBadRequest && status <= http.StatusHTTPVersionNotSupported {
+	if status == http.StatusUnauthorized {
+		return fmt.Errorf("login of %s refused by Gerrit: the password in Secret %s does not match Gerrit, "+
+			"or Gerrit has no account %[1]s: only the chart makes the account, at the start of its Gerrit pod",
+			spec.GerritDefaultAdminUser, formatSecretName(instance.Name, spec.GerritAdminSecretPostfix))
+	}
+
+	if status >= http.StatusBadRequest && status <= http.StatusHTTPVersionNotSupported {
 		return fmt.Errorf("failed to check credentials in Gerrit: status %d", status)
 	}
 
-	newGerrit := status == http.StatusUnauthorized
-	if newGerrit {
-		err = s.bootstrapAdminPassword(instance, gerritApiUrl, gerritAdminPassword)
-		if err != nil {
-			return fmt.Errorf("failed to set Gerrit admin password for %s/%s: %w",
-				instance.Namespace, instance.Name, err)
-		}
-	}
-
-	return s.setUpAllProjects(ctx, instance, newGerrit)
+	return s.setUpAllProjects(ctx, instance)
 }
 
-func (s ComponentService) setUpAllProjects(ctx context.Context, instance *gerritApi.Gerrit, newGerrit bool) error {
+func (s ComponentService) setUpAllProjects(ctx context.Context, instance *gerritApi.Gerrit) error {
 	groups := defaultGroups()
 	absent := make([]gerritGroup, 0, len(groups))
 
@@ -177,18 +206,18 @@ func (s ComponentService) setUpAllProjects(ctx context.Context, instance *gerrit
 		}
 	}
 
-	// A Gerrit with a group after the first one is configured, also when the instance has no state:
-	// operators that do not write the state create the groups in the same order.
-	// The setup must not run there, because it overwrites project.config.
-	configured := slices.ContainsFunc(groups[1:], func(group gerritGroup) bool {
-		return !slices.Contains(absent, group)
-	})
-	if newGerrit {
-		// A GerritGroup resource can create some of the groups before the setup starts.
-		configured = len(absent) == 0
-	}
+	// The setup overwrites project.config: it must not run again in a configured Gerrit.
+	runSetup := instance.Status.AllProjectsSetup == gerritApi.AllProjectsSetupPending || len(absent) == len(groups)
+	if !runSetup {
+		// The groups and the stored state do not prove a setup: a GerritGroup resource can create a default group,
+		// and the instance stays when the volume of Gerrit is replaced.
+		hasSetup, err := s.gerritClient.HasAllProjectsSetup()
+		if err != nil {
+			return fmt.Errorf("failed to check the setup of Gerrit All-Projects: %w", err)
+		}
 
-	runSetup := instance.Status.AllProjectsSetup == gerritApi.AllProjectsSetupPending || !configured
+		runSetup = !hasSetup
+	}
 
 	state := gerritApi.AllProjectsSetupComplete
 	if runSetup {
@@ -206,7 +235,6 @@ func (s ComponentService) setUpAllProjects(ctx context.Context, instance *gerrit
 	if instance.Status.AllProjectsSetup != state {
 		err := errors.New("the CRD of Gerrit has no field status.allProjectsSetup: replace the CRD")
 		if runSetup {
-			// Without a stored state, the next reconcile takes the new groups for a configured Gerrit.
 			return err
 		}
 
@@ -387,19 +415,6 @@ func (s ComponentService) getGerritAdminPassword(instance *gerritApi.Gerrit) (st
 	}
 
 	return string(gerritAdminCredentials[password]), nil
-}
-
-// bootstrapAdminPassword replaces the initial admin password with adminPassword.
-func (s ComponentService) bootstrapAdminPassword(instance *gerritApi.Gerrit, gerritApiUrl, adminPassword string) error {
-	err := s.gerritClient.ReplacePassword(gerritApiUrl, spec.GerritDefaultAdminUser,
-		spec.GerritDefaultAdminPassword, adminPassword)
-	if gerritClient.IsErrUnauthorized(err) {
-		return fmt.Errorf("the admin account is missing or the password in Secret %s does not match Gerrit: "+
-			"only the chart makes the account, at the start of its Gerrit pod: %w",
-			formatSecretName(instance.Name, spec.GerritAdminSecretPostfix), err)
-	}
-
-	return err
 }
 
 // setAnnotation add key:value to current resource annotation.

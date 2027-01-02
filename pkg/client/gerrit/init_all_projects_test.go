@@ -256,16 +256,36 @@ func (g *gitGerrit) serveREST(w http.ResponseWriter, r *http.Request) {
 func (g *gitGerrit) setUp(t *testing.T) error {
 	t.Helper()
 
+	err := g.client(t).InitAllProjects()
+	assertNoClone(t)
+
+	return err
+}
+
+func (g *gitGerrit) hasSetup(t *testing.T) (bool, error) {
+	t.Helper()
+
+	hasSetup, err := g.client(t).HasAllProjectsSetup()
+	assertNoClone(t)
+
+	return hasSetup, err
+}
+
+func (g *gitGerrit) client(t *testing.T) *Client {
+	t.Helper()
+
 	cl := &Client{}
 	require.NoError(t, cl.InitNewRestClient(nil, g.url, adminName, adminPassword))
 
-	err := cl.InitAllProjects()
+	return cl
+}
 
-	left, readErr := os.ReadDir(os.TempDir())
-	require.NoError(t, readErr)
+func assertNoClone(t *testing.T) {
+	t.Helper()
+
+	left, err := os.ReadDir(os.TempDir())
+	require.NoError(t, err)
 	assert.Empty(t, left, "the clone stays in the temporary directory")
-
-	return err
 }
 
 func (g *gitGerrit) git(t *testing.T, args ...string) string {
@@ -450,4 +470,85 @@ func TestUpdateGroups(t *testing.T) {
 			assert.Equal(t, tt.want, updateGroups(tt.groups, setup))
 		})
 	}
+}
+
+func TestClient_HasAllProjectsSetup(t *testing.T) {
+	newGerrit := map[string]string{
+		"project.config": "[access \"refs/*\"]\n\tread = group Developers\n[label \"Code-Review\"]\n\tvalue = 0 No score\n",
+		"groups":         initialGroups + "developers-id\tDevelopers\n",
+	}
+
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  bool
+	}{
+		{name: "new Gerrit with a right of a default group", files: newGerrit},
+		{
+			name:  "setup of this operator",
+			files: map[string]string{"project.config": projectConfig, "webhooks.config": webhooksConfig},
+			want:  true,
+		},
+		{
+			name:  "setup with no webhooks",
+			files: map[string]string{"project.config": "[label \"Verified\"]\n\tfunction = MaxWithBlock\n"},
+			want:  true,
+		},
+		{
+			name:  "label removed after the setup",
+			files: map[string]string{"project.config": initialProjectConfig, "webhooks.config": webhooksConfig},
+			want:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gerrit := newGitGerrit(t, tt.files)
+			before := gerrit.git(t, "rev-parse", configRef)
+
+			got, err := gerrit.hasSetup(t)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, before, gerrit.git(t, "rev-parse", configRef))
+			assert.Equal(t, []string{getUserCall}, gerrit.calls)
+		})
+	}
+}
+
+func TestClient_HasAllProjectsSetup_CIUserExists(t *testing.T) {
+	gerrit := newGitGerrit(t, map[string]string{"project.config": initialProjectConfig})
+	gerrit.answers[getUserCall] = answer{status: http.StatusOK}
+	require.NoError(t, os.RemoveAll(gerrit.repository))
+
+	got, err := gerrit.hasSetup(t)
+	require.NoError(t, err)
+	assert.True(t, got)
+}
+
+func TestClient_HasAllProjectsSetup_AfterSetup(t *testing.T) {
+	gerrit := newGitGerrit(t, map[string]string{"project.config": initialProjectConfig, "groups": initialGroups})
+
+	got, err := gerrit.hasSetup(t)
+	require.NoError(t, err)
+	assert.False(t, got)
+
+	require.NoError(t, gerrit.setUp(t))
+
+	got, err = gerrit.hasSetup(t)
+	require.NoError(t, err)
+	assert.True(t, got)
+}
+
+func TestClient_HasAllProjectsSetup_Error(t *testing.T) {
+	gerrit := newGitGerrit(t, map[string]string{"project.config": initialProjectConfig})
+	require.NoError(t, os.RemoveAll(gerrit.repository))
+
+	_, err := gerrit.hasSetup(t)
+	require.ErrorContains(t, err, "unable to fetch refs/meta/config")
+	assert.NotContains(t, err.Error(), adminPassword)
+
+	gerrit.answers[getUserCall] = answer{status: http.StatusServiceUnavailable}
+
+	_, err = gerrit.hasSetup(t)
+	require.ErrorContains(t, err, "Getting edp-ci user failed: status 503")
 }

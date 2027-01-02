@@ -20,7 +20,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
-	gmock "github.com/epam/edp-gerrit-operator/v2/mock/gerrit"
 	gerritService "github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit"
 )
 
@@ -60,7 +59,7 @@ func newReadyEnv(t *testing.T, statusError string) *readyEnv {
 			return cl.SubResource(subResource).Update(ctx, obj, opts...)
 		}}).Build()
 
-	service := &gmock.Interface{}
+	service := newServiceMock()
 	service.On("IsDeploymentReady", mock.Anything).Return(true, nil)
 	service.On("Configure", mock.Anything, mock.Anything).
 		Return(func(context.Context, *gerritApi.Gerrit) error { return env.configureErr })

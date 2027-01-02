@@ -2,7 +2,7 @@ package gerrit
 
 import (
 	"context"
-	"net/http"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -63,7 +63,8 @@ type setupEnv struct {
 	created     []string
 	setupErr    error
 	setups      int
-	loginStatus int
+	hasSetup    bool
+	hasSetupErr error
 }
 
 func newSetupEnv(t *testing.T, state gerritApi.AllProjectsSetupState, groups ...string) *setupEnv {
@@ -73,14 +74,13 @@ func newSetupEnv(t *testing.T, state gerritApi.AllProjectsSetupState, groups ...
 	instance.Status.Status = spec.StatusReady
 	instance.Status.AllProjectsSetup = state
 
-	env := &setupEnv{groups: groups, gerrit: &gerritClientMocks.ClientInterface{}, loginStatus: http.StatusOK}
+	env := &setupEnv{groups: groups, gerrit: &gerritClientMocks.ClientInterface{}}
 	env.client, _ = storeGerrit(t, instance)
 
 	requirePending := func() {
 		assert.Equal(t, setupPending, readGerrit(t, env.client).Status.AllProjectsSetup)
 	}
 
-	env.gerrit.On("CheckCredentials").Return(func() int { return env.loginStatus }, nil)
 	env.gerrit.On("GroupExists", mock.Anything).Return(func(group string) bool {
 		return slices.Contains(env.groups, group)
 	}, nil)
@@ -88,9 +88,11 @@ func newSetupEnv(t *testing.T, state gerritApi.AllProjectsSetupState, groups ...
 		requirePending()
 
 		env.setups++
+		env.hasSetup = env.setupErr == nil
 
 		return env.setupErr
 	})
+	env.gerrit.On("HasAllProjectsSetup").Return(func() (bool, error) { return env.hasSetup, env.hasSetupErr })
 
 	ps := &pmock.PlatformService{}
 	expectConfigure(ps, env.gerrit)
@@ -196,10 +198,12 @@ func TestComponentService_Configure_AllProjectsSetupOfOlderOperator(t *testing.T
 	tests := []struct {
 		name        string
 		groups      []string
+		noSetup     bool
 		wantCreated []string
 		wantSetups  int
 	}{
 		{name: "groups exist", groups: defaultGroupNames()},
+		{name: "setup stopped after the groups", groups: defaultGroupNames(), noSetup: true, wantSetups: 1},
 		{
 			name:        "first group is deleted",
 			groups:      without(defaultGroupNames(), "Continuous Integration Tools"),
@@ -218,6 +222,7 @@ func TestComponentService_Configure_AllProjectsSetupOfOlderOperator(t *testing.T
 		{
 			name:        "setup stopped after the first group",
 			groups:      []string{"Continuous Integration Tools"},
+			noSetup:     true,
 			wantCreated: []string{"Project Bootstrappers", "Developers", "ReadOnly"},
 			wantSetups:  1,
 		},
@@ -228,6 +233,7 @@ func TestComponentService_Configure_AllProjectsSetupOfOlderOperator(t *testing.T
 			t.Parallel()
 
 			env := newSetupEnv(t, "", tt.groups...)
+			env.hasSetup = !tt.noSetup
 			env.acceptGroups()
 
 			require.NoError(t, env.configure(t))
@@ -246,6 +252,7 @@ func TestComponentService_Configure_AbsentGroup(t *testing.T) {
 			t.Parallel()
 
 			env := newSetupEnv(t, setupComplete, without(defaultGroupNames(), group)...)
+			env.hasSetup = true
 			env.acceptGroups()
 
 			require.NoError(t, env.configure(t))
@@ -273,31 +280,33 @@ func TestComponentService_Configure_NewGerritWithDefaultGroup(t *testing.T) {
 	t.Parallel()
 
 	for _, state := range []gerritApi.AllProjectsSetupState{"", setupComplete} {
-		t.Run("state "+string(state), func(t *testing.T) {
-			t.Parallel()
+		for _, groups := range [][]string{{"Developers"}, defaultGroupNames()} {
+			t.Run(fmt.Sprintf("state %q, %d groups", state, len(groups)), func(t *testing.T) {
+				t.Parallel()
 
-			env := newSetupEnv(t, state, "Developers")
-			env.loginStatus = http.StatusUnauthorized
-			env.gerrit.On("ReplacePassword", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
-			env.acceptGroups()
+				env := newSetupEnv(t, state, groups...)
+				env.acceptGroups()
 
-			require.NoError(t, env.configure(t))
-			assert.Equal(t, setupComplete, env.state(t))
-			assert.Equal(t, without(defaultGroupNames(), "Developers"), env.created)
-			assert.Equal(t, 1, env.setups)
-		})
+				for range 2 {
+					require.NoError(t, env.configure(t))
+					assert.Equal(t, setupComplete, env.state(t))
+					assert.ElementsMatch(t, defaultGroupNames(), env.groups)
+					assert.Equal(t, 1, env.setups)
+				}
+			})
+		}
 	}
 }
 
-// The initial password can work again in a configured Gerrit, after a manual reset of the admin account.
-func TestComponentService_Configure_AdminResetKeepsAllProjects(t *testing.T) {
+func TestComponentService_Configure_AllProjectsIsNotRead(t *testing.T) {
 	t.Parallel()
 
-	env := newSetupEnv(t, "", defaultGroupNames()...)
-	env.loginStatus = http.StatusUnauthorized
-	env.gerrit.On("ReplacePassword", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	env := newSetupEnv(t, setupComplete, defaultGroupNames()...)
+	env.hasSetupErr = assert.AnError
 
-	require.NoError(t, env.configure(t))
+	err := env.configure(t)
+	require.ErrorIs(t, err, assert.AnError)
+	require.ErrorContains(t, err, "failed to check the setup of Gerrit All-Projects")
 	assert.Equal(t, setupComplete, env.state(t))
 	assert.Zero(t, env.setups)
 }
@@ -332,6 +341,7 @@ func TestComponentService_Configure_AllProjectsSetupOutdatedInstance(t *testing.
 			t.Parallel()
 
 			env := newSetupEnv(t, tt.older, defaultGroupNames()...)
+			env.hasSetup = true
 			older := readGerrit(t, env.client)
 
 			newer := older.DeepCopy()
@@ -412,6 +422,7 @@ func TestComponentService_Configure_AllProjectsSetupStateIsNotStored(t *testing.
 			t.Parallel()
 
 			env := newSetupEnv(t, "", tt.groups...)
+			env.hasSetup = len(tt.groups) > 0
 			env.acceptGroups()
 			env.service.client = interceptor.NewClient(env.client, tt.funcs)
 

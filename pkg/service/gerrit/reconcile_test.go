@@ -2,7 +2,6 @@ package gerrit
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -19,7 +18,6 @@ import (
 
 	gerritApi "github.com/epam/edp-gerrit-operator/v2/api/v1"
 	gerritClient "github.com/epam/edp-gerrit-operator/v2/pkg/client/gerrit"
-	"github.com/epam/edp-gerrit-operator/v2/pkg/service/gerrit/spec"
 )
 
 // restGerrit is the REST API of a Gerrit that has its groups.
@@ -42,16 +40,6 @@ func newRestGerrit(t *testing.T, adminPassword string, accounts ...string) *rest
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /a/config/server/summary", func(http.ResponseWriter, *http.Request) {})
-	mux.HandleFunc("PUT /a/accounts/self/tokens/default", func(w http.ResponseWriter, r *http.Request) {
-		body := struct {
-			Token string `json:"token"`
-		}{}
-		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-
-		g.adminPassword = body.Token
-
-		w.WriteHeader(http.StatusCreated)
-	})
 	mux.HandleFunc("GET /a/accounts/{user}", func(w http.ResponseWriter, r *http.Request) {
 		if !g.accounts[r.PathValue("user")] {
 			w.WriteHeader(http.StatusNotFound)
@@ -88,6 +76,13 @@ func newRestGerrit(t *testing.T, adminPassword string, accounts ...string) *rest
 	return g
 }
 
+// restGerrit has no Git repository.
+type setUpClient struct {
+	*gerritClient.Client
+}
+
+func (setUpClient) HasAllProjectsSetup() (bool, error) { return true, nil }
+
 type reconcileEnv struct {
 	service   ComponentService
 	instance  *gerritApi.Gerrit
@@ -108,7 +103,7 @@ func newReconcileEnv(t *testing.T, server *restGerrit, secrets ...*coreV1Api.Sec
 	return &reconcileEnv{
 		service: ComponentService{
 			PlatformService: ps,
-			gerritClient:    &gerritClient.Client{},
+			gerritClient:    setUpClient{Client: &gerritClient.Client{}},
 			client:          cl,
 		},
 		instance:  instance,
@@ -125,10 +120,10 @@ func (e *reconcileEnv) reconcile(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func (e *reconcileEnv) secrets(t *testing.T) map[string]map[string][]byte {
+func storedSecrets(t *testing.T, clientset *k8sFake.Clientset) map[string]map[string][]byte {
 	t.Helper()
 
-	list, err := e.clientset.CoreV1().Secrets(namespace).List(context.Background(), metaV1.ListOptions{})
+	list, err := clientset.CoreV1().Secrets(namespace).List(context.Background(), metaV1.ListOptions{})
 	require.NoError(t, err)
 
 	secrets := map[string]map[string][]byte{}
@@ -142,15 +137,19 @@ func (e *reconcileEnv) secrets(t *testing.T) map[string]map[string][]byte {
 func TestComponentService_Reconcile_NewGerrit(t *testing.T) {
 	t.Parallel()
 
-	// A new Gerrit accepts only the initial password.
-	server := newRestGerrit(t, spec.GerritDefaultAdminPassword)
+	server := newRestGerrit(t, "")
 	env := newReconcileEnv(t, server)
+
+	require.NoError(t, env.service.CreateAdminSecrets(env.instance))
+
+	server.adminPassword = string(storedSecrets(t, env.clientset)["name-admin-password"][password])
 
 	env.reconcile(t)
 
-	secrets := env.secrets(t)
-	assert.ElementsMatch(t,
-		[]string{"name-admin-password", "name-ciuser-password", "name-argocd-password", "ci-gerrit"},
+	secrets := storedSecrets(t, env.clientset)
+	assert.ElementsMatch(t, []string{
+		"name-admin-password", "name-admin-token", "name-ciuser-password", "name-argocd-password", "ci-gerrit",
+	},
 		slices.Collect(maps.Keys(secrets)))
 	assert.Equal(t, map[string]string{
 		"edp.epam.com/ci-credentials":     "name-ciuser-password",
@@ -183,7 +182,7 @@ func TestComponentService_Reconcile_ReadyGerrit(t *testing.T) {
 
 	env.reconcile(t)
 
-	secrets := env.secrets(t)
+	secrets := storedSecrets(t, env.clientset)
 	require.Len(t, secrets, len(ready))
 
 	for _, secret := range ready {
@@ -191,7 +190,6 @@ func TestComponentService_Reconcile_ReadyGerrit(t *testing.T) {
 	}
 
 	assert.Empty(t, server.created)
-	assert.Equal(t, testStoredPassword, server.adminPassword)
 }
 
 // A reconcile can start with an instance that is older than the stored one.

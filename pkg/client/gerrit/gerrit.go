@@ -28,18 +28,6 @@ const (
 
 var log = ctrl.Log.WithName("client_gerrit")
 
-// UnauthorizedError is a login that Gerrit refused.
-type UnauthorizedError string
-
-func (e UnauthorizedError) Error() string {
-	return string(e)
-}
-
-func IsErrUnauthorized(err error) bool {
-	var unauthorizedError UnauthorizedError
-	return errors.As(err, &unauthorizedError)
-}
-
 type Client struct {
 	instance *gerritApi.Gerrit // TODO: remove this
 	resty    *resty.Client
@@ -56,14 +44,10 @@ func NewClient(instance *gerritApi.Gerrit, restyClient *resty.Client) Client {
 
 // InitNewRestClient performs initialization of Gerrit connection.
 func (gc *Client) InitNewRestClient(instance *gerritApi.Gerrit, url, user, password string) error {
-	gc.resty = newRestyClient(url, user, password)
+	gc.resty = resty.New().SetHostURL(url).SetBasicAuth(user, password).SetDisableWarn(true).SetTimeout(requestTimeout)
 	gc.instance = instance
 
 	return nil
-}
-
-func newRestyClient(url, user, password string) *resty.Client {
-	return resty.New().SetHostURL(url).SetBasicAuth(user, password).SetDisableWarn(true).SetTimeout(requestTimeout)
 }
 
 // Gerrit decodes a raw plus sign in a path as a space.
@@ -108,35 +92,17 @@ func (gc *Client) GetUser(username string) (*int, error) {
 	return &status, nil
 }
 
-// ReplacePassword logs in with currentPassword and stores newPassword as the authentication token of the user.
-// Gerrit refuses currentPassword after that. A refused login gives an UnauthorizedError.
-func (*Client) ReplacePassword(url, username, currentPassword, newPassword string) error {
-	// Gerrit makes a random token from an empty value.
-	if newPassword == "" {
-		return errors.Errorf("the new password of user %s is empty", username)
-	}
-
-	cl := NewClient(nil, newRestyClient(url, username, currentPassword))
-
-	status, err := cl.CheckCredentials()
+func (gc *Client) userExists(username string) (bool, error) {
+	status, err := gc.GetUser(username)
 	if err != nil {
-		return err
+		return false, errors.Wrapf(err, "Getting %v user failed", username)
 	}
 
-	if status == http.StatusUnauthorized {
-		return UnauthorizedError(fmt.Sprintf("Gerrit refused the login of user %s: status %d", username, status))
+	if *status != http.StatusOK && *status != http.StatusNotFound {
+		return false, errors.Errorf("Getting %v user failed: status %d", username, *status)
 	}
 
-	if status != http.StatusOK {
-		return errors.Errorf("failed to log in to Gerrit as user %s: status %d", username, status)
-	}
-
-	resp, err := cl.resty.R().
-		SetHeader(contentType, applicationJson).
-		SetBody(passwordToken(newPassword)).
-		Put("accounts/self/tokens/" + passwordTokenID)
-
-	return errors.Wrapf(checkCreated(resp, err), "failed to set the token of user %s", username)
+	return *status == http.StatusOK, nil
 }
 
 // checkCreated puts only the status of the answer into the error: the answer can hold the token.
@@ -164,17 +130,9 @@ func passwordToken(password string) map[string]string {
 func (gc *Client) CreateUser(username, password, fullName string) error {
 	log.Info("creating user", "name", username)
 
-	userStatus, err := gc.GetUser(username)
-	if err != nil {
-		return errors.Wrapf(err, "Getting %v user failed", username)
-	}
-
-	if *userStatus == http.StatusOK {
-		return nil
-	}
-
-	if *userStatus != http.StatusNotFound {
-		return errors.Errorf("Getting %v user failed: status %d", username, *userStatus)
+	exists, err := gc.userExists(username)
+	if err != nil || exists {
+		return err
 	}
 
 	// Gerrit makes a random token from an empty value.

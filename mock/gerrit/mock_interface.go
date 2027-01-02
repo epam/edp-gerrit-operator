@@ -37,6 +37,24 @@ func (_m *Interface) Configure(ctx context.Context, instance *v1.Gerrit) error {
 	return r0
 }
 
+// CreateAdminSecrets provides a mock function with given fields: instance
+func (_m *Interface) CreateAdminSecrets(instance *v1.Gerrit) error {
+	ret := _m.Called(instance)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreateAdminSecrets")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(*v1.Gerrit) error); ok {
+		r0 = rf(instance)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
 // ExposeConfiguration provides a mock function with given fields: ctx, instance
 func (_m *Interface) ExposeConfiguration(ctx context.Context, instance *v1.Gerrit) (*v1.Gerrit, error) {
 	ret := _m.Called(ctx, instance)

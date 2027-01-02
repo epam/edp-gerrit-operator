@@ -133,6 +133,14 @@ func (r *ReconcileGerrit) Reconcile(ctx context.Context, request reconcile.Reque
 		return reconcile.Result{}, nil
 	}
 
+	// The Gerrit pod of the chart does not start before these Secrets exist.
+	if err = r.service.CreateAdminSecrets(instance); err != nil {
+		err = fmt.Errorf("failed to create the admin Secrets: %w", err)
+		r.storeFailure(ctx, instance, err)
+
+		return reconcile.Result{}, err
+	}
+
 	if instance.Status.Status == "" || instance.Status.Status == StatusFailed {
 		log.Info(fmt.Sprintf("%s/%s Gerrit installation started", instance.Namespace, instance.Name))
 
