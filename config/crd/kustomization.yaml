@@ -2,12 +2,12 @@
 # since it depends on service name and namespace that are out of this kustomize package.
 # It should be run by config/default
 resources:
-- bases/v1.edp.epam.com_gerrits.yaml
-- bases/v1.edp.epam.com_gerritgroups.yaml
-- bases/v1.edp.epam.com_gerritgroupmembers.yaml
-- bases/v1.edp.epam.com_gerritmergerequests.yaml
-- bases/v1.edp.epam.com_gerritprojects.yaml
-- bases/v1.edp.epam.com_gerritprojectaccesses.yaml
+- bases/v2.edp.epam.com_gerrits.yaml
+- bases/v2.edp.epam.com_gerritgroups.yaml
+- bases/v2.edp.epam.com_gerritgroupmembers.yaml
+- bases/v2.edp.epam.com_gerritmergerequests.yaml
+- bases/v2.edp.epam.com_gerritprojects.yaml
+- bases/v2.edp.epam.com_gerritprojectaccesses.yaml
 #+kubebuilder:scaffold:crdkustomizeresource
 
 patchesStrategicMerge:

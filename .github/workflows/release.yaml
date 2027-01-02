@@ -70,14 +70,13 @@ jobs:
 
           # refs/tags/v2.10.7 -> v2.10.7
           RELEASE_TAG="${SOURCE_TAG##*/}"
-          # install git-chglog (same version as the Makefile)
-          retry go install github.com/git-chglog/git-chglog/cmd/git-chglog@v0.15.4
+          retry make git-chglog
           # install crane
           retry go install github.com/google/go-containerregistry/cmd/crane@v0.16.1
           # install rekor-cli
           retry go install github.com/sigstore/rekor/cmd/rekor-cli@v1.3.3
 
-          git-chglog --template .chglog/release.tpl.md -o release.md ${RELEASE_TAG}
+          RELEASE_TAG="${RELEASE_TAG}" make release-notes
 
           # Extract image name and tag from RELEASE_TAG
           IMAGE_NAME="epamedp/gerrit-operator"

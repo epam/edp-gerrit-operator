@@ -1,6 +1,10 @@
 <a name="unreleased"></a>
 ## [Unreleased]
 
+### Bug Fixes
+
+- Repair make install and keep one git-chglog version
+
 ### Routine
 
 - Update current development version
