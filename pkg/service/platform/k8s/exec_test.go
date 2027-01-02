@@ -2,11 +2,14 @@ package k8s
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,41 +33,60 @@ type podCommandResult struct {
 
 // serve answers an exec request with the streams stdout, stderr and error.
 func (c podCommandResult) serve(w http.ResponseWriter, r *http.Request) error {
-	if _, err := httpstream.Handshake(r, w, []string{remotecommand.StreamProtocolV4Name}); err != nil {
+	status, err := json.Marshal(c.status)
+	if err != nil {
 		return err
 	}
 
-	const streamCount = 3
+	// The client closes the connection at the end of all streams, and the write of an empty last frame can then
+	// fail. The error stream is last: its status is never empty.
+	outputs := []struct {
+		streamType string
+		data       []byte
+	}{
+		{coreV1Api.StreamTypeStdout, []byte(c.stdout)},
+		{coreV1Api.StreamTypeStderr, []byte(c.stderr)},
+		{coreV1Api.StreamTypeError, status},
+	}
 
-	streams := make(chan httpstream.Stream, streamCount)
+	if _, err = httpstream.Handshake(r, w, []string{remotecommand.StreamProtocolV4Name}); err != nil {
+		return err
+	}
+
+	streams := make(chan httpstream.Stream, len(outputs))
 
 	conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(stream httpstream.Stream, _ <-chan struct{}) error {
 		streams <- stream
 
 		return nil
 	})
+	if conn == nil {
+		return errors.New("failed to upgrade the connection")
+	}
+
 	defer func() { _ = conn.Close() }()
 
-	status, err := json.Marshal(c.status)
-	if err != nil {
-		return err
+	opened := make(map[string]httpstream.Stream, len(outputs))
+
+	for range outputs {
+		select {
+		case stream := <-streams:
+			opened[stream.Headers().Get(coreV1Api.StreamType)] = stream
+		case <-conn.CloseChan():
+			return errors.New("the connection closed before all streams were open")
+		}
 	}
 
-	output := map[string]string{
-		coreV1Api.StreamTypeStdout: c.stdout,
-		coreV1Api.StreamTypeStderr: c.stderr,
-		coreV1Api.StreamTypeError:  string(status),
-	}
-
-	for range streamCount {
-		stream := <-streams
-
-		if _, err = io.WriteString(stream, output[stream.Headers().Get(coreV1Api.StreamType)]); err != nil {
-			return err
+	for _, output := range outputs {
+		stream, ok := opened[output.streamType].(interface {
+			WriteData(data []byte, fin bool) error
+		})
+		if !ok {
+			return fmt.Errorf("no writable stream %q", output.streamType)
 		}
 
-		if err = stream.Close(); err != nil {
-			return err
+		if err = stream.WriteData(output.data, true); err != nil {
+			return fmt.Errorf("failed to write stream %q: %w", output.streamType, err)
 		}
 	}
 
@@ -95,10 +117,22 @@ func newExecServiceWithHandler(t *testing.T, execHandler http.HandlerFunc) *K8SS
 			Spec:       coreV1Api.PodSpec{Containers: []coreV1Api.Container{{Name: "gerrit"}}},
 		}))
 	})
-	mux.HandleFunc("POST /api/v1/namespaces/ns/pods/gerrit/exec", execHandler)
+
+	var execHandlers sync.WaitGroup
+
+	mux.HandleFunc("POST /api/v1/namespaces/ns/pods/gerrit/exec", func(w http.ResponseWriter, r *http.Request) {
+		execHandlers.Add(1)
+		defer execHandlers.Done()
+
+		execHandler(w, r)
+	})
 
 	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		server.Close()
+		// Close does not wait for the handler of an upgraded connection.
+		execHandlers.Wait()
+	})
 
 	kubeconfig := filepath.Join(t.TempDir(), "config")
 	require.NoError(t, clientcmd.WriteToFile(clientcmdApi.Config{
