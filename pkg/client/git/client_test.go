@@ -119,11 +119,6 @@ func newGitServer(t *testing.T, root string) *httptest.Server {
 }
 
 func TestClient_CloneAndPush_BaseURL(t *testing.T) {
-	// Without this, git push gives the test password to the credential helper of the developer.
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("no_proxy", "127.0.0.1")
-
 	tests := []struct {
 		name    string
 		urlPath string
@@ -171,6 +166,7 @@ func TestClient_CloneAndPush_BaseURL(t *testing.T) {
 
 			head, err := cloned.Head()
 			require.NoError(t, err)
+			require.True(t, head.Name().IsBranch())
 
 			pushed, err := served.Reference("refs/for/master", false)
 			require.NoError(t, err)
@@ -272,14 +268,6 @@ func TestClient_CheckoutBranch(t *testing.T) {
 
 	err = cl.CheckoutBranch("demo-failure", "test-checkout")
 	assert.EqualError(t, err, "unable to open repository: repository does not exist")
-}
-
-func TestClient_Push(t *testing.T) {
-	tmpDir := createFakeProject("demo", t)
-
-	cl := New(tmpDir, tmpDir, "admin", "admin")
-	_, err := cl.Push("demo", "origin", "HEAD:refs/for/master")
-	assert.EqualError(t, err, "unable to create new remote: unable to get origin remote: remote not found")
 }
 
 func TestClient_RemoveFile(t *testing.T) {

@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
@@ -19,9 +20,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
-	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
-	ctrl "sigs.k8s.io/controller-runtime"
 )
 
 var (
@@ -35,11 +34,13 @@ const maxDirNameLength = 255
 // changeIDSize is the number of bytes in a Gerrit Change-Id: "I" and 40 hexadecimal characters.
 const changeIDSize = 20
 
+const defaultTimeLimit = 5 * time.Minute
+
 type Client struct {
 	username, password string
 	workingDir         string
 	gerritBaseURL      string
-	log                logr.Logger
+	timeLimit          time.Duration
 }
 
 type User struct {
@@ -53,7 +54,7 @@ func New(gerritBaseURL, workingDir, username, password string) *Client {
 		username:      username,
 		password:      password,
 		gerritBaseURL: strings.TrimRight(gerritBaseURL, "/"),
-		log:           ctrl.Log.WithName("client_git"),
+		timeLimit:     defaultTimeLimit,
 	}
 }
 
@@ -233,20 +234,18 @@ func (c *Client) Clone(projectName string) (projectPath string, err error) {
 		return "", err
 	}
 
-	_, err = git.PlainClone(
-		projectPath, false, &git.CloneOptions{
-			Auth: &http.BasicAuth{
-				Username: c.username,
-				Password: c.password,
-			},
-			URL: c.projectURL(projectName),
-		})
+	ctx, cancel := c.withTimeLimit()
+	defer cancel()
 
+	_, err = git.PlainCloneContext(ctx, projectPath, false, &git.CloneOptions{
+		Auth: c.auth(),
+		URL:  c.projectURL(projectName),
+	})
 	if err != nil {
-		return "", errors.Wrap(err, "unable to clone repository")
+		return "", c.remoteError("unable to clone repository", err, "")
 	}
 
-	return
+	return projectPath, nil
 }
 
 // CloneRef replaces an earlier clone of the project with a clone that has only ref, and makes ref the detached HEAD.
@@ -269,9 +268,16 @@ func (c *Client) CloneRef(projectName, ref string) (string, error) {
 
 	fetched := plumbing.NewRemoteReferenceName(git.DefaultRemoteName, strings.TrimPrefix(ref, "refs/"))
 
-	_, err = c.runOnRemote(projectName, git.DefaultRemoteName, "fetch", "+"+ref+":"+fetched.String())
+	ctx, cancel := c.withTimeLimit()
+	defer cancel()
+
+	err = r.FetchContext(ctx, &git.FetchOptions{
+		Auth:     c.auth(),
+		RefSpecs: []config.RefSpec{config.RefSpec("+" + ref + ":" + fetched.String())},
+		Tags:     git.NoTags,
+	})
 	if err != nil {
-		return "", errors.Wrapf(err, "unable to fetch %s", ref)
+		return "", c.remoteError("unable to fetch "+ref, err, "")
 	}
 
 	commit, err := r.Reference(fetched, true)
@@ -441,45 +447,65 @@ func (c *Client) CheckoutBranch(projectName, branch string) error {
 }
 
 func (c *Client) Push(projectName, remote string, refSpecs ...string) (string, error) {
-	return c.runOnRemote(projectName, remote, "push", refSpecs...)
+	r, err := git.PlainOpen(c.projectPath(projectName))
+	if err != nil {
+		return "", errors.Wrap(err, "unable to open repository")
+	}
+
+	commitSpecs := make([]config.RefSpec, 0, len(refSpecs))
+
+	for _, refSpec := range refSpecs {
+		source, target, _ := strings.Cut(refSpec, ":")
+
+		// go-git does not push a source that is a symbolic reference, such as HEAD on a branch.
+		commit, err := r.ResolveRevision(plumbing.Revision(source))
+		if err != nil {
+			return "", errors.Wrapf(err, "unable to find the commit of %s", source)
+		}
+
+		commitSpecs = append(commitSpecs, config.RefSpec(commit.String()+":"+target))
+	}
+
+	ctx, cancel := c.withTimeLimit()
+	defer cancel()
+
+	var progress strings.Builder
+
+	err = r.PushContext(ctx, &git.PushOptions{
+		RemoteName: remote,
+		Auth:       c.auth(),
+		RefSpecs:   commitSpecs,
+		Progress:   &progress,
+	})
+	if err != nil {
+		return "", c.remoteError("unable to push "+strings.Join(refSpecs, " "), err, progress.String())
+	}
+
+	return progress.String(), nil
 }
 
-// runOnRemote runs a Git command on the remote with the credential of the client.
-// The error has no credential.
-func (c *Client) runOnRemote(projectName, remote, command string, refSpecs ...string) (string, error) {
-	projectPath := c.projectPath(projectName)
+func (c *Client) withTimeLimit() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), c.timeLimit)
+}
 
-	r, err := git.PlainOpen(projectPath)
-	if err != nil {
-		return "", errors.Wrap(err, "")
-	}
+func (c *Client) auth() *http.BasicAuth {
+	return &http.BasicAuth{Username: c.username, Password: c.password}
+}
 
-	unsecureRemoteName := fmt.Sprintf("unsecure_%s", remote)
+func (c *Client) remoteError(action string, err error, messages string) error {
+	var lines []string
 
-	_, err = c.createRemoteWithCredential(r, remote, unsecureRemoteName)
-	if err != nil {
-		return "", errors.Wrap(err, "unable to create new remote")
-	}
+	for line := range strings.Lines(c.withoutCredential(err.Error() + "\n" + messages)) {
+		line = strings.TrimSpace(line)
+		// Gerrit overwrites its progress line with a carriage return.
+		line = line[strings.LastIndex(line, "\r")+1:]
 
-	defer func() {
-		if err := r.DeleteRemote(unsecureRemoteName); err != nil {
-			c.log.Error(err, "unable to delete the temporary remote", "project", projectName)
+		if line != "" {
+			lines = append(lines, line)
 		}
-	}()
-
-	// Git has no time limit for a server that does not answer. This one ends the command after 60 seconds with no data.
-	args := []string{"-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60", command, unsecureRemoteName}
-	args = append(args, refSpecs...)
-
-	cmd := exec.Command("git", args...)
-	cmd.Dir = projectPath
-
-	bts, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", errors.Wrap(err, c.withoutCredential(string(bts)))
 	}
 
-	return string(bts), nil
+	return errors.Errorf("%s: %s", action, strings.Join(lines, "\n"))
 }
 
 func (c *Client) withoutCredential(text string) string {
@@ -493,33 +519,6 @@ func (c *Client) withoutCredential(text string) string {
 	_, escapedPassword, _ := strings.Cut(credential, ":")
 
 	return strings.NewReplacer(credential+"@", "", escapedPassword, hidden, c.password, hidden).Replace(text)
-}
-
-func (c *Client) createRemoteWithCredential(repo *git.Repository, baseRemoteName, newRemoteName string) (*git.Remote, error) {
-	origin, err := repo.Remote(baseRemoteName)
-	if err != nil {
-		return nil, errors.Wrap(err, "unable to get origin remote")
-	}
-
-	if len(origin.Config().URLs) == 0 {
-		return nil, errors.New("remote does not have valid urls")
-	}
-
-	originURL, err := url.Parse(origin.Config().URLs[0])
-	if err != nil {
-		return nil, errors.Wrap(err, "unable to parse origin url")
-	}
-
-	originURL.User = url.UserPassword(c.username, c.password)
-
-	newRemote, err := repo.CreateRemote(&config.RemoteConfig{
-		Name: newRemoteName, URLs: []string{originURL.String()},
-	})
-	if err != nil {
-		return nil, errors.Wrap(err, "unable to create remote")
-	}
-
-	return newRemote, nil
 }
 
 func (*Client) GenerateChangeID() (string, error) {

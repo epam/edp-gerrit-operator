@@ -3,8 +3,6 @@ package mergerequest
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -321,17 +319,6 @@ func TestReconcile_KeepsChangeID(t *testing.T) {
 				project.gitClient.removeErr = removeErr
 			},
 			wantLog: removeErr,
-		},
-		{
-			name: "the temporary remote is not deleted",
-			prepare: func(t *testing.T, project *projectFixture, _ *requestFixture) {
-				project.gitClient.beforePush = func() {
-					hooksDir := filepath.Join(project.workDir, testProject, ".git/hooks")
-					require.NoError(t, os.MkdirAll(hooksDir, 0o755))
-					require.NoError(t, os.WriteFile(filepath.Join(hooksDir, "pre-push"),
-						[]byte("#!/bin/sh\ngit remote remove \"$1\"\n"), 0o700))
-				}
-			},
 		},
 		{
 			name: "the resource changes during the push",
